@@ -1,4 +1,30 @@
 /* ============ 任务 ============ */
+
+/* 紧急度打分：思路来自 Taskwarrior 的 urgency（逾期越久分越高，越临近截止越急，
+   优先级高的加分，被前置任务卡住的减分）。纯本地算，不调 AI，改权重只改这个函数。 */
+function taskUrgency(t, iso) {
+  if (!t || t.status === 'done') return -1e9;
+  let s = 0;
+  const pri = Number(t.priority ?? 1);
+  s += pri === 0 ? 20 : pri === 2 ? 0 : 8;
+  if (t.due) {
+    const d = U.diffDays(t.due, iso); /* 正数=还有几天，0=今天，负数=已逾期 */
+    if (d < 0) s += Math.min(60, 8 * -d) + 12;
+    else if (d === 0) s += 30;
+    else if (d === 1) s += 20;
+    else if (d === 2) s += 14;
+    else if (d <= 7) s += 6;
+    else s += 2;
+    if (t.dueTime && d === 0) s += 4;
+  }
+  if (t.status === 'doing') s += 5;
+  if (t.after) {
+    const pre = DB.state.tasks.find(x => x.id === t.after);
+    if (pre && pre.status !== 'done') s -= 15;
+  }
+  return s;
+}
+
 const ViewStudy = {
   _f: 'open',
   _layout: 'list',
@@ -64,6 +90,11 @@ const ViewStudy = {
       const da = (a.due || '9999-12-31') + ' ' + (a.dueTime || '23:59');
       const db = (b.due || '9999-12-31') + ' ' + (b.dueTime || '23:59');
       const rem = x => Math.max(0, (Number(x.est) || 0) - (Number(x.spent) || 0));
+      if (this._sort === 'urgent') {
+        const sa = taskUrgency(a, iso), sb = taskUrgency(b, iso);
+        if (sa !== sb) return sb - sa;
+        return da < db ? -1 : da > db ? 1 : 0;
+      }
       if (this._sort === 'short' || this._sort === 'long') {
         const ra = rem(a), rb = rem(b);
         if (ra !== rb) return this._sort === 'short' ? ra - rb : rb - ra;
@@ -191,7 +222,7 @@ const ViewStudy = {
             <option value="2"${this._pri === '2' ? ' selected' : ''}>低优先</option>
           </select>
           <button class="btn ${this._layout === 'board' ? 'btn-primary' : ''}" data-act="task.layout" title="${this._layout === 'board' ? '切回清单视图' : '按待做 / 进行中 / 已完成分栏，可拖卡片改状态'}">${this._layout === 'board' ? '☰ 清单' : '▦ 看板'}</button>
-          <button class="btn" data-act="task.sortMode" title="按截止 / 剩余时长 / 优先级切换排序">排序：${({ short: '时长短→长', long: '时长长→短', pri: '优先级' })[this._sort] || '截止优先'}</button>
+          <button class="btn" data-act="task.sortMode" title="按截止 / 剩余时长 / 优先级 / 紧急度切换排序">排序：${({ short: '时长短→长', long: '时长长→短', pri: '优先级', urgent: '紧急度' })[this._sort] || '截止优先'}</button>
           <div class="tb-more-menu" role="group" aria-label="更多任务操作">
             <button class="btn ${this._manual ? 'btn-primary' : ''}" data-act="task.manual" title="手动排序：直接拖卡片调整先后">${this._manual ? '手动排序中' : '手动排序'}</button>
             ${staleDone ? `<button class="btn" data-act="task.tidy" title="把 30 天前完成的任务从列表里清掉">清理旧完成 ${staleDone}</button>` : ''}
@@ -1306,20 +1337,20 @@ const ViewStudy = {
       U.toast(ViewStudy._course ? `只看「${ViewStudy._course}」的任务` : '显示全部课程', 'ok');
     },
     'task.sortMode': () => {
-      const order = ['due', 'short', 'long', 'pri'];
+      const order = ['due', 'urgent', 'short', 'long', 'pri'];
       const cur = order.indexOf(ViewStudy._sort) >= 0 ? ViewStudy._sort : 'due';
       ViewStudy._sort = order[(order.indexOf(cur) + 1) % order.length];
       DB.state.settings.taskSort = ViewStudy._sort;
       DB.save();
       ViewStudy._manual = false;
       App.render();
-      const label = { due: '截止优先', short: '剩余时长从短到长', long: '剩余时长从长到短', pri: '优先级从高到低' }[ViewStudy._sort];
+      const label = { due: '截止优先', urgent: '紧急度从高到低（逾期和临近截止的排前面）', short: '剩余时长从短到长', long: '剩余时长从长到短', pri: '优先级从高到低' }[ViewStudy._sort];
       U.toast('排序改成：' + label, 'ok');
     },
     'task.manual': () => {
       ViewStudy._manual = !ViewStudy._manual;
       App.render();
-      U.toast(ViewStudy._manual ? '手动排序：直接拖卡片，松手就记住' : '回到按「' + ({ short: '剩余时长从短到长', long: '剩余时长从长到短', pri: '优先级从高到低' }[ViewStudy._sort] || '截止优先') + '」排序', 'ok');
+      U.toast(ViewStudy._manual ? '手动排序：直接拖卡片，松手就记住' : '回到按「' + ({ urgent: '紧急度', short: '剩余时长从短到长', long: '剩余时长从长到短', pri: '优先级从高到低' }[ViewStudy._sort] || '截止优先') + '」排序', 'ok');
     },
     /* 一键就做这一件：开一个专注，任务自动标成进行中 */
     'task.focus': (el) => {
