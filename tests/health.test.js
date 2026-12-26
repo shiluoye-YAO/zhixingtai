@@ -70,4 +70,20 @@ const pText = pr.items.map(i => i.text).join('\n');
 assert.ok(/1\.7 倍/.test(pText), '番茄 4 个 × 25 分 / 预计 60 分 ≈ 1.7 倍，应报偏乐观');
 assert.ok(!/没有专注记录/.test(pText), '有番茄记录的任务不该被当成假进行中');
 
-console.log('数据体检测试全部通过（14 项断言）');
+/* v5.80 附件对不上：任务记着附件，但本机存储里没有对应文件 */
+const attState = { tasks: [
+  { id: 'a1', title: '实验报告', course: '物理', status: 'todo', due: '2026-12-30', est: 60, attachments: [{ id: 'f1', name: 'a.pdf' }, { id: 'f2', name: 'b.pdf' }] },
+  { id: 'a2', title: '课件笔记', course: '通用', status: 'todo', due: '2026-12-31', est: 30, attachments: [{ id: 'f3', name: 'c.pdf' }] }
+]};
+const missRun = Health.report(attState, iso, { have: ['f1', 'f3'] });
+const missText = missRun.items.map(i => i.text).join('\n');
+assert.ok(/1 条任务挂着 1 个已经不在本机的附件/.test(missText), '少一个文件应报出来');
+assert.ok(missRun.items.some(i => i.level === 'warn'), '附件缺失应是 warn 级');
+
+const okRun = Health.report(attState, iso, { have: ['f1', 'f2', 'f3'] });
+assert.ok(!/不在本机/.test(okRun.items.map(i => i.text).join('\n')), '文件都在时不该报');
+
+const noInfo = Health.report(attState, iso);
+assert.ok(!/不在本机/.test(noInfo.items.map(i => i.text).join('\n')), '没传 have 时应跳过这项检查');
+
+console.log('数据体检测试全部通过（18 项断言）');

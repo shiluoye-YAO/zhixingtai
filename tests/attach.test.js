@@ -53,3 +53,30 @@ assert.strictEqual(Attach.merge([], [a1, a2, dup]).length, 2, '一次拖入多�
 assert.strictEqual(Attach.merge([a1], []).length, 1, '没新文件时保持原样');
 
 console.log('附件测试全部通过（23 项断言）');
+/* v5.80 回收站里的任务仍算「在用」，清理不能碰 */
+const stTrash = {
+  tasks: [{ id: 't1', attachments: [{ id: 'f1' }] }],
+  trash: [{ id: 't9', attachments: [{ id: 'f2' }] }, { id: 't8' }]
+};
+const refs = Attach.refsOf(stTrash);
+assert.ok(refs.active.has('f1'), '任务上的附件应算在用');
+assert.ok(refs.trash.has('f2'), '回收站任务上的附件应单独记');
+assert.ok(!refs.active.has('f2'), '回收站的不能混进任务集合');
+assert.strictEqual(refs.active.size, 1);
+assert.strictEqual(refs.trash.size, 1);
+assert.strictEqual(Attach.refsOf({}).active.size, 0, '空状态不能报错');
+assert.strictEqual(Attach.refsOf(null).trash.size, 0, 'null 也不能报错');
+console.log('回收站附件保护 7 项通过');
+
+/* 回收站真实结构是 {id,kind,at,data,extra}，任务本体在 data 里 */
+const stWrap = {
+  tasks: [],
+  trash: [
+    { id: 'tr1', kind: 'task', data: { id: 't1', attachments: [{ id: 'fw1' }] } },
+    { id: 'tr2', kind: 'event', data: { id: 'e1' } }
+  ]
+};
+const refsWrap = Attach.refsOf(stWrap);
+assert.ok(refsWrap.trash.has('fw1'), '回收站包装层里的附件要认出来');
+assert.strictEqual(refsWrap.trash.size, 1);
+console.log('回收站包装结构 2 项通过');

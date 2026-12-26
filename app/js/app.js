@@ -443,7 +443,7 @@ const App = (() => {
           ? '<p class="hint">删掉的东西会先放这里，最多留 60 条。点「恢复」就回到原来的位置。</p><div class="bk-rows">' + rows.map((r) => {
             const t = new Date(r.at || Date.now());
             const when = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-            return `<div class="bk-row"><div class="bk-t"><b>${U.esc(line(r))}</b><span>${KIND[r.kind] || '内容'} · 删除于 ${when}</span></div><button class="btn btn-sm" data-trash-restore="${r.id}">恢复</button></div>`;
+            return `<div class="bk-row"><div class="bk-t"><b>${U.esc(line(r))}</b><span>${KIND[r.kind] || '内容'} · 删除于 ${when}</span></div><button class="btn btn-sm" data-trash-restore="${r.id}">恢复</button><button class="btn btn-sm btn-danger" data-trash-del="${r.id}" title="只彻底删这一条，其他保留">彻底删除</button></div>`;
           }).join('') + '</div>'
           : '<p class="hint">回收站是空的。删掉的日程、任务、事项、账目、习惯、倒数日会先放这里。</p>';
         const m = U.modal({
@@ -461,6 +461,13 @@ const App = (() => {
                 return;
               }
               const c = e.target.closest('[data-trash="clear"]');
+              const one = e.target.closest('[data-trash-del]');
+              if (one) {
+                const id = one.getAttribute('data-trash-del');
+                if (!await U.confirmBox('彻底删除这一条', '删了就找不回来了（其他回收站内容不受影响）。确定吗？', { okText: '彻底删除', danger: true })) return;
+                DB.delTrash(id); m.close(); renderSoft(); U.toast('已彻底删除', 'ok');
+                return;
+              }
               if (c) {
                 if (!await U.confirmBox('清空回收站', '清空后就真的找不回来了，确定吗？', { okText: '清空', danger: true })) return;
                 DB.clearTrash(); m.close(); renderSoft(); U.toast('回收站已清空', 'ok');

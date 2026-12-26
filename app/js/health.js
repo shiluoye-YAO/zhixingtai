@@ -8,7 +8,7 @@ const Health = (() => {
   const pomoMin = state => Number(state && state.settings && state.settings.focusMin) || 25;
   const spentMin = (t, pm) => Number(t.spent) > 0 ? Number(t.spent) : Number(t.pomodoro || 0) * pm;
 
-  function report(state, iso) {
+  function report(state, iso, opts) {
     const tasks = ((state && state.tasks) || []).slice();
     const items = [];
     const open = tasks.filter(t => t.status !== 'done');
@@ -95,7 +95,24 @@ const Health = (() => {
       });
     }
 
-    /* 7. 数据体积 */
+    /* 8. 任务上记着附件，但这台电脑的存储里已经没有文件了（换电脑、清过浏览器数据） */
+    if (opts && Array.isArray(opts.have)) {
+      const have = new Set(opts.have);
+      let missTasks = 0, missFiles = 0;
+      ((state && state.tasks) || []).forEach(t => {
+        const miss = (t.attachments || []).filter(a => a && a.id && !have.has(a.id));
+        if (miss.length) { missTasks++; missFiles += miss.length; }
+      });
+      if (missTasks) {
+        items.push({
+          level: 'warn',
+          text: `${missTasks} 条任务挂着 ${missFiles} 个已经不在本机的附件`,
+          hint: '换过电脑或清过浏览器存储会出现；重新挂一份，或者点开任务把空壳附件删掉'
+        });
+      }
+    }
+
+    /* 9. 数据体积 */
     let kb = 0;
     try { kb = Math.round(JSON.stringify(state || {}).length / 1024); } catch (_) { kb = 0; }
     return { iso, total: tasks.length, open: open.length, kb, items };

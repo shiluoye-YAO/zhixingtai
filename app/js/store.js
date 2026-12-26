@@ -714,6 +714,16 @@ const DB = (() => {
     return row;
   };
   const clearTrash = () => { state.trash = []; commit(); };
+  /* 只彻底删一条：其余回收站内容不动 */
+  const delTrash = (id) => {
+    const list = trashList();
+    const i = list.findIndex(r => r.id === id);
+    if (i < 0) return null;
+    const row = list[i];
+    list.splice(i, 1);
+    commit();
+    return row;
+  };
 
   const deleteEvent = (id) => {
     const ev = state.events.find(e => e.id === id);
@@ -1051,6 +1061,6 @@ const DB = (() => {
     addCountdown, updateCountdown, deleteCountdown, countdownNext, countdownList,
     savePlan, setProviders, addLog, stats, defaultSettings, defaultProfile, KEY,
     credentialsChanged,
-    trashList, restoreTrash, clearTrash };
+    trashList, restoreTrash, clearTrash, delTrash };
 })();
 

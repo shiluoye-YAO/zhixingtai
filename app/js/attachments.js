@@ -151,17 +151,45 @@ const Attach = (() => {
     setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) { } }, 30000);
   };
 
-  /* 任务删了、撤销又恢复了、模板套用完 —— 附件可能变成没人认领的孤儿，这里清掉 */
+  /* 任务删了、撤销又恢复了、模板套用完 —— 附件可能变成没人认领的孤儿，这里清掉。
+   注意：进「回收站」的任务还认这份文件，必须留着，否则从回收站恢复就找不到附件了。 */
+  const refsOf = (state) => {
+    const active = new Set(), trash = new Set();
+    const idsOf = (t) => {
+      /* 回收站里放的是 {id, kind, at, data, extra}，任务本体在 data 里 */
+      const obj = (t && t.data && typeof t.data === 'object') ? t.data : t;
+      return ((obj && obj.attachments) || []).map(a => a && a.id).filter(Boolean);
+    };
+    ((state && state.tasks) || []).forEach(t => idsOf(t).forEach(id => active.add(id)));
+    ((state && state.trash) || []).forEach(t => idsOf(t).forEach(id => trash.add(id)));
+    return { active, trash };
+  };
+
+  /* 给「附件与空间」用：分清挂在任务上 / 在回收站 / 没人认领 */
+  const report = async (state) => {
+    const list = await all().catch(() => []);
+    const { active, trash } = refsOf(state);
+    const out = { count: list.length, bytes: 0, onTasks: 0, onTrash: 0, orphans: 0, orphanBytes: 0 };
+    list.forEach(f => {
+      const size = Number(f.size) || 0;
+      out.bytes += size;
+      if (active.has(f.id)) out.onTasks++;
+      else if (trash.has(f.id)) out.onTrash++;
+      else { out.orphans++; out.orphanBytes += size; }
+    });
+    return out;
+  };
+
   const sweep = async (state) => {
-    const used = new Set();
-    ((state && state.tasks) || []).forEach(t => (t.attachments || []).forEach(a => a && a.id && used.add(a.id)));
+    const { active, trash } = refsOf(state);
     const list = await all();
     let n = 0, bytes = 0;
     for (const f of list) {
-      if (!used.has(f.id)) { await del(f.id); n++; bytes += Number(f.size) || 0; }
+      if (active.has(f.id) || trash.has(f.id)) continue;
+      await del(f.id); n++; bytes += Number(f.size) || 0;
     }
     return { n, bytes };
   };
 
-  return { put, get, del, all, stats, open, download, sweep, checkFile, human, icon, ext, keyOf, sumSize, merge, supported, MAX_FILE, MAX_TOTAL };
+  return { put, get, del, all, stats, report, refsOf, open, download, sweep, checkFile, human, icon, ext, keyOf, sumSize, merge, supported, MAX_FILE, MAX_TOTAL };
 })();

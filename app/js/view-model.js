@@ -934,12 +934,15 @@ const ViewModel = {
       if (typeof Attach === 'undefined') { U.toast('附件模块没加载上，重启一下试试', 'warn'); return; }
       if (!Attach.supported()) { U.toast('这台机器的浏览器存储不可用，附件暂时用不了', 'warn', 5000); return; }
       const st = await Attach.stats();
-      const usedInTasks = ((DB.state.tasks) || []).reduce((a, t) => a + ((t.attachments || []).length), 0);
+      const rep = await Attach.report(DB.state);
       U.modal({
         title: '附件与空间',
         wide: true,
-        body: `<p style="margin:0 0 10px">本机共存了 <b>${st.count}</b> 个附件，占 <b>${Attach.human(st.bytes)}</b>（上限 ${Attach.human(Attach.MAX_TOTAL)}，单个不超过 ${Attach.human(Attach.MAX_FILE)}）；其中 <b>${usedInTasks}</b> 个还挂在任务上。</p>
-          <p class="small muted" style="margin:0 0 14px;line-height:1.75">附件走这台电脑的浏览器存储（IndexedDB），不上传、也不写进导出的备份 json。换电脑前请把原文件拷走，或者逐个点「下载」。</p>`,
+        body: `<p style="margin:0 0 10px">本机共存了 <b>${st.count}</b> 个附件，占 <b>${Attach.human(st.bytes)}</b>（上限 ${Attach.human(Attach.MAX_TOTAL)}，单个不超过 ${Attach.human(Attach.MAX_FILE)}）。</p>
+          <p style="margin:0 0 14px;line-height:1.9">
+            挂在任务上 <b>${rep.onTasks}</b> 个 · 在回收站的任务上 <b>${rep.onTrash}</b> 个 · 没人认领 <b>${rep.orphans}</b> 个${rep.orphans ? `（占 ${Attach.human(rep.orphanBytes)}，可以清掉）` : ''}
+          </p>
+          <p class="small muted" style="margin:0 0 14px;line-height:1.75">回收站里的任务还算「在用」——从回收站恢复时附件还能打开，所以清理时不会动它们；把回收站彻底清空之后再清理才腾得出空间。<br>附件走这台电脑的浏览器存储（IndexedDB），不上传、也不写进导出的备份 json。换电脑前请把原文件拷走，或者逐个点「下载」。</p>`,
         footer: `<button class="btn" data-modal-close>关掉</button><button class="btn btn-primary" id="attachClean">清理没挂任务的附件</button>`,
         onMount(el, close) {
           U.$('#attachClean', el).onclick = async () => {
@@ -952,16 +955,20 @@ const ViewModel = {
         }
       });
     },
-    'data.health': () => {
+    'data.health': async () => {
       if (typeof Health === 'undefined') { U.toast('体检模块没加载上，重启一下试试', 'warn'); return; }
-      const r = Health.report(DB.state, U.todayISO());
+      let have = null;
+      try {
+        if (typeof Attach !== 'undefined' && Attach.supported()) have = (await Attach.all()).map(f => f.id);
+      } catch (_) { have = null; }
+      const r = Health.report(DB.state, U.todayISO(), { have });
       const dot = { warn: '#e5484d', info: '#3d9be9' };
       const body = r.items.length
         ? `<div style="display:flex;flex-direction:column;gap:13px">${r.items.map(it => `<div style="display:flex;gap:9px">
             <span style="width:8px;height:8px;border-radius:50%;margin-top:7px;flex:none;background:${dot[it.level] || dot.info}"></span>
             <div><div>${U.esc(it.text)}</div><div class="small muted" style="margin-top:3px">${U.esc(it.hint || '')}</div></div>
           </div>`).join('')}</div>`
-        : '<p style="margin:0">没发现问题：逾期、截止、估时、重复、停滞都正常。</p>';
+        : '<p style="margin:0">没发现问题：逾期、截止、估时、重复、停滞、附件都对得上。</p>';
       U.modal({
         title: '清单体检',
         wide: true,

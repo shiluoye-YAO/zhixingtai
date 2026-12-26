@@ -345,6 +345,8 @@
       ok('附件准入：超过 20 MB 挡下', typeof Attach !== 'undefined' && !Attach.checkFile({ name: 'a.mp4', size: 21 * 1024 * 1024 }, 0).ok, '单个上限 20 MB');
       ok('多附件合计大小', typeof Attach !== 'undefined' && Attach.sumSize([{ size: 1000 }, { size: 2000 }]) === 3000, '1 KB + 2 KB = 3 KB');
       ok('拖两次同一文件只算一份', typeof Attach !== 'undefined' && Attach.merge([{ name: 'a.pdf', size: 5, lastModified: 1 }], [{ name: 'a.pdf', size: 5, lastModified: 1 }]).length === 1, '按名字+大小+修改时间去重');
+      ok('回收站任务的附件不算孤儿', typeof Attach !== 'undefined' && Attach.refsOf({ tasks: [], trash: [{ attachments: [{ id: 'x1' }] }] }).trash.has('x1'), '从回收站恢复后附件还能打开');
+      ok('清单体检能查出附件缺失', typeof Health !== 'undefined' && Health.report({ tasks: [{ title: 'a', attachments: [{ id: 'gone' }] }] }, '2026-12-27', { have: [] }).items.some(i => /不在本机/.test(i.text)), '换电脑后能提示重挂');
       const vn = document.getElementById('verNum');
       ok('版本号以网页层为准', !!window.ZXT_WEB_VERSION && !!vn && String(vn.textContent).indexOf(window.ZXT_WEB_VERSION) >= 0, (vn ? vn.textContent : '没找到版本号') + ' / 网页层 ' + window.ZXT_WEB_VERSION);
     } catch (e) { ok('附件与版本号', false, e.message); }
