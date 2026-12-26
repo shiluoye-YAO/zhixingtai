@@ -300,6 +300,7 @@ const ViewSettings = {
             <button class="btn" data-act="data.ics">导出日程到系统日历</button>
             <button class="btn" data-act="data.csv" title="导出日程、任务、事项为 CSV，Excel / WPS 可直接打开">导出表格（CSV）</button>
             <button class="btn" data-act="data.health" title="只出报告不改数据：逾期堆积、没设截止、估时偏差、重复录入、躺太久没动">清单体检</button>
+            <button class="btn" data-act="data.attach" title="任务附件存在本机浏览器存储里，这里能看占用、清掉没挂任务的">附件与空间</button>
             <button class="btn" data-act="data.errlog" title="页面报错时会自动记在这里，出问题先看它">运行日志${errCount ? `（${errCount} 条错误）` : '（无错误）'}</button>
             ${errCount ? '<button class="btn" data-act="data.errlog.clear" title="清空后不影响任何数据">清空日志</button>' : ''}
           </div>

@@ -930,6 +930,28 @@ const ViewModel = {
       U.toast('日志已清空，数据没动', 'ok');
       App.render();
     },
+    'data.attach': async () => {
+      if (typeof Attach === 'undefined') { U.toast('附件模块没加载上，重启一下试试', 'warn'); return; }
+      if (!Attach.supported()) { U.toast('这台机器的浏览器存储不可用，附件暂时用不了', 'warn', 5000); return; }
+      const st = await Attach.stats();
+      const usedInTasks = ((DB.state.tasks) || []).reduce((a, t) => a + ((t.attachments || []).length), 0);
+      U.modal({
+        title: '附件与空间',
+        wide: true,
+        body: `<p style="margin:0 0 10px">本机共存了 <b>${st.count}</b> 个附件，占 <b>${Attach.human(st.bytes)}</b>（上限 ${Attach.human(Attach.MAX_TOTAL)}，单个不超过 ${Attach.human(Attach.MAX_FILE)}）；其中 <b>${usedInTasks}</b> 个还挂在任务上。</p>
+          <p class="small muted" style="margin:0 0 14px;line-height:1.75">附件走这台电脑的浏览器存储（IndexedDB），不上传、也不写进导出的备份 json。换电脑前请把原文件拷走，或者逐个点「下载」。</p>`,
+        footer: `<button class="btn" data-modal-close>关掉</button><button class="btn btn-primary" id="attachClean">清理没挂任务的附件</button>`,
+        onMount(el, close) {
+          U.$('#attachClean', el).onclick = async () => {
+            try {
+              const r = await Attach.sweep(DB.state);
+              U.toast(r.n ? `清掉 ${r.n} 个没人用的附件，腾出 ${Attach.human(r.bytes)}` : '没有需要清理的附件', r.n ? 'ok' : 'warn');
+              close();
+            } catch (e) { U.toast(e.message || '清理失败', 'err', 5000); }
+          };
+        }
+      });
+    },
     'data.health': () => {
       if (typeof Health === 'undefined') { U.toast('体检模块没加载上，重启一下试试', 'warn'); return; }
       const r = Health.report(DB.state, U.todayISO());

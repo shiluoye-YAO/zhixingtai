@@ -21,6 +21,17 @@ if ($Version -notmatch '^\d+\.\d+$') {
 $tag = $Version -replace '\.', ''
 Write-Host "目标版本：$Version（页面缓存标记 ?v=$tag）"
 
+# 网页层版本号单一来源：同步写进 app/js/version.js，界面右下角显示的就是它
+$verJs = Join-Path $root 'app\js\version.js'
+if (Test-Path -LiteralPath $verJs) {
+  $vj = [System.IO.File]::ReadAllText($verJs)
+  $vj2 = [regex]::Replace($vj, "window\.ZXT_WEB_VERSION\s*=\s*'[^']*'", "window.ZXT_WEB_VERSION = '$Version'")
+  if ($vj2 -ne $vj) {
+    [System.IO.File]::WriteAllText($verJs, $vj2, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "  version.js：ZXT_WEB_VERSION = $Version"
+  }
+}
+
 $app = Join-Path $root 'app'
 $files = Get-ChildItem -LiteralPath $app -Recurse -File -Include *.html, *.css, *.js |
   Where-Object { $_.FullName -notmatch '\\vendor\\' -and $_.Name -notmatch 'min\.js$' }

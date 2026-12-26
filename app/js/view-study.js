@@ -140,6 +140,7 @@ const ViewStudy = {
           ${blocked ? `<span class="tag warn" data-act="task.edit" data-id="${pre.id}" title="点一下打开前置任务">🔗 等「${U.esc(pre.title)}」</span>` : ''}
           ${t.desc ? `<span class="tag" data-act="task.desc" data-id="${t.id}" title="点开看老师的具体要求">📄 要求</span>` : ''}
           ${(t.links || []).length ? `<span class="tag" data-act="task.links" data-id="${t.id}" title="点开相关链接">🔗 ${t.links.length} 个链接</span>` : ''}
+          ${(t.attachments || []).length ? `<span class="tag" data-act="task.files" data-id="${t.id}" title="点开附件：课件、数据、模板都在这儿">📎 ${t.attachments.length} 个附件</span>` : ''}
           ${t.reviewLevel ? `<span class="tag ok" title="间隔回顾第 ${t.reviewLevel} 轮：完成后自动排下一轮">🔁 回顾 ${t.reviewLevel}</span>` : ''}
           <span class="tag ${p[1]} prio-chip" data-act="task.prio" data-id="${t.id}" title="点一下换优先级：高 → 中 → 低">${p[0]}优先</span>
           <span>预计 ${U.fmtDur(t.est)}</span>
@@ -562,6 +563,10 @@ const ViewStudy = {
         <label class="field"><span>相关链接（可选）</span>
           <textarea id="tLinks" rows="2" placeholder="一行一个网址，例如课程平台、资料下载、群公告">${U.esc(t && t.links && t.links.length ? t.links.join('\n') : '')}</textarea>
           <em class="small muted" style="display:block;margin-top:4px;font-style:normal">只存网址，不占空间；卡片上显示成 🔗，点一下用浏览器打开。最多 6 条。</em></label>
+        <label class="field"><span>附件（可选）</span>
+          <input type="file" id="tFiles" multiple>
+          <div id="tFilesList" class="t-files"></div>
+          <em class="small muted" style="display:block;margin-top:4px;font-style:normal">课件、实验数据、老师发的模板都能挂上来，单个不超过 20 MB。文件存在本机浏览器存储里，不上传、也不进导出的备份 json；换电脑前请自己把原文件拷走。</em></label>
         <label class="field"><span>最早开始（可选）</span>
           <input type="date" id="tStart" value="${U.esc(t && t.start ? t.start : (pre && pre.start ? pre.start : ''))}">
           <em class="small muted" style="display:block;margin-top:4px;font-style:normal">没到这一天，自动排期不会把它排进日历。比如下周才发资料的作业，可以先填下周一开始。</em></label>
@@ -619,6 +624,30 @@ const ViewStudy = {
         };
         if (U.$('#tCourse', el)) U.$('#tCourse', el).addEventListener('input', refreshEst);
         refreshEst();
+        /* 附件：已有的先渲染成可删的标签；新选的文件等点「保存」才真正落库 */
+        let keptMeta = (t && Array.isArray(t.attachments)) ? t.attachments.slice() : [];
+        const filesList = U.$('#tFilesList', el);
+        const fileInput = U.$('#tFiles', el);
+        const renderAttached = () => {
+          if (!filesList) return;
+          filesList.innerHTML = keptMeta.length
+            ? keptMeta.map(a => `<span class="t-file" title="${U.esc(a.name || '')}">${Attach.icon(a.name)} <b>${U.esc(a.name || '未命名')}</b> <em>${Attach.human(a.size)}</em><button type="button" class="icon-btn" data-file-del="${U.esc(a.id)}" title="移除这个附件" aria-label="移除这个附件">✕</button></span>`).join('')
+            : '';
+          filesList.querySelectorAll('[data-file-del]').forEach(b => {
+            b.onclick = () => { keptMeta = keptMeta.filter(x => x.id !== b.dataset.fileDel); renderAttached(); };
+          });
+        };
+        renderAttached();
+        if (fileInput) {
+          fileInput.onchange = () => {
+            const picked = Array.from(fileInput.files || []);
+            if (!picked.length) return;
+            const big = picked.filter(f => Number(f.size) > Attach.MAX_FILE);
+            if (big.length) U.toast(`「${big[0].name}」超过 ${Attach.human(Attach.MAX_FILE)}，存不进来`, 'err', 5000);
+            const good = picked.length - big.length;
+            if (good) U.toast(`选好 ${good} 个文件，点「保存」才会真正存进来`, 'ok');
+          };
+        }
         el.querySelectorAll('[data-tpl]').forEach(b => {
           b.onclick = () => {
             U.$('#tTitle', el).value = b.dataset.tpl + '：';
@@ -659,7 +688,7 @@ const ViewStudy = {
           });
           U.toast('已存成「我的模板」，下次新建点一下就能填', 'ok');
         };
-        U.$('#tSave', el).onclick = () => {
+        U.$('#tSave', el).onclick = async () => {
           const title = U.$('#tTitle', el).value.trim();
           if (!title) { U.toast('任务内容不能为空', 'err'); return; }
           const afterId = U.$('#tAfter', el).value || '';
@@ -673,6 +702,24 @@ const ViewStudy = {
             const f = old.find(o => o.t === s);
             return { t: s, done: f ? f.done : false };
           });
+          /* 先把新附件真正存进本机存储，存失败了就不动任务，免得出现「有 meta 没文件」 */
+          let attached = keptMeta.slice();
+          const picked = fileInput ? Array.from(fileInput.files || []) : [];
+          if (picked.length) {
+            try {
+              const st = await Attach.stats();
+              let used = st.bytes;
+              for (const f of picked) {
+                const chk = Attach.checkFile(f, used);
+                if (!chk.ok) { U.toast(chk.msg, 'err', 6000); return; }
+                used += Number(f.size) || 0;
+                attached.push(await Attach.put(f));
+              }
+            } catch (e) {
+              U.toast('附件没存上：' + (e && e.message ? e.message : '浏览器存储不可用'), 'err', 6000);
+              return;
+            }
+          }
           const data = {
             title,
             course: U.$('#tCourse', el).value.trim() || '通用',
@@ -689,6 +736,7 @@ const ViewStudy = {
             remindAt: (U.$('#tRemind', el).value || '').replace('T', ' '),
             desc: String(U.$('#tDesc', el).value || '').trim().slice(0, 2000),
             links: U.$('#tLinks', el).value.split('\n').map(s => s.trim()).filter(s => /^https?:\/\//i.test(s)).slice(0, 6),
+            attachments: attached,
             steps
           };
           if (t) DB.updateTask(t.id, data); else DB.addTask(data);
@@ -1036,6 +1084,51 @@ const ViewStudy = {
         title: '相关链接（' + t.links.length + '）',
         body: `<div style="display:flex;flex-direction:column;gap:10px">${t.links.map(u => `<a href="${U.esc(u)}" target="_blank" rel="noopener" style="word-break:break-all">${U.esc(u)}</a>`).join('')}</div>`,
         footer: '<button class="btn" data-modal-close>关闭</button>'
+      });
+    },
+    'task.files': (el) => {
+      const t = DB.state.tasks.find(x => x.id === el.dataset.id);
+      if (!t || !(t.attachments || []).length) return;
+      const day = (ms) => { try { return new Date(ms).toLocaleDateString('zh-CN'); } catch (_) { return ''; } };
+      const rows = t.attachments.map(a => `<div class="t-file-row">
+        <span class="t-file-ico">${Attach.icon(a.name)}</span>
+        <span class="t-file-name">${U.esc(a.name || '未命名')}<em>${Attach.human(a.size)}${a.at ? ' · ' + day(a.at) : ''}</em></span>
+        <button class="btn btn-sm" data-file-open="${U.esc(a.id)}">打开</button>
+        <button class="btn btn-sm" data-file-save="${U.esc(a.id)}">下载</button>
+        <button class="btn btn-sm" data-file-drop="${U.esc(a.id)}">删掉</button>
+      </div>`).join('');
+      U.modal({
+        title: '附件（' + t.attachments.length + '）',
+        wide: true,
+        body: `<div class="small muted" style="margin:-4px 0 10px">${U.esc(t.title)}</div>
+          <div class="t-file-list">${rows}</div>
+          <p class="small muted" style="margin-top:10px;line-height:1.7">文件存在这台电脑的浏览器存储里，换电脑不会跟着走；要带走就点「下载」存到本地。</p>`,
+        footer: '<button class="btn" data-modal-close>关闭</button>',
+        onMount(el2) {
+          el2.querySelectorAll('[data-file-open]').forEach(b => {
+            b.onclick = async () => {
+              try { await Attach.open(b.dataset.fileOpen); } catch (e) { U.toast(e.message || '打不开', 'err', 5000); }
+            };
+          });
+          el2.querySelectorAll('[data-file-save]').forEach(b => {
+            b.onclick = async () => {
+              try { await Attach.download(b.dataset.fileSave); } catch (e) { U.toast(e.message || '下载失败', 'err', 5000); }
+            };
+          });
+          el2.querySelectorAll('[data-file-drop]').forEach(b => {
+            b.onclick = async () => {
+              const fid = b.dataset.fileDrop;
+              try {
+                const yes = await U.confirmBox('删掉这个附件', '文件会从本机存储里删掉，任务本身不受影响。', { danger: true, okText: '删掉' });
+                if (!yes) return;
+                await Attach.del(fid);
+                DB.updateTask(t.id, { attachments: (t.attachments || []).filter(a => a.id !== fid) });
+                App.render();
+                U.toast('附件已删掉', 'ok');
+              } catch (e) { U.toast(e.message || '删除失败', 'err', 5000); }
+            };
+          });
+        }
       });
     },
     'task.desc': (el) => {

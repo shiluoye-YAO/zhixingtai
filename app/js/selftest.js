@@ -340,6 +340,13 @@
       ok('错误日志接口可用', !!(window.ZxtErrorLog && typeof ZxtErrorLog.list === 'function'), typeof window.ZxtErrorLog);
     } catch (e) { ok('清单体检', false, e.message); }
 
+    try {
+      ok('附件大小换算', typeof Attach !== 'undefined' && Attach.human(1536) === '1.5 KB', typeof Attach !== 'undefined' ? Attach.human(1536) : '模块没加载');
+      ok('附件准入：超过 20 MB 挡下', typeof Attach !== 'undefined' && !Attach.checkFile({ name: 'a.mp4', size: 21 * 1024 * 1024 }, 0).ok, '单个上限 20 MB');
+      const vn = document.getElementById('verNum');
+      ok('版本号以网页层为准', !!window.ZXT_WEB_VERSION && !!vn && String(vn.textContent).indexOf(window.ZXT_WEB_VERSION) >= 0, (vn ? vn.textContent : '没找到版本号') + ' / 网页层 ' + window.ZXT_WEB_VERSION);
+    } catch (e) { ok('附件与版本号', false, e.message); }
+
     const fail = results.filter(x => !x.pass).length;
     return { pass: results.length - fail, fail, results };
   };

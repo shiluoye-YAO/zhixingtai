@@ -20,7 +20,15 @@
   const where = document.getElementById('verWhere');
   if (where) where.textContent = '桌面版';
   const verNum = document.getElementById('verNum');
-  if (verNum && window.ZXT_VERSION) verNum.textContent = 'v' + String(window.ZXT_VERSION).replace(/\.0$/, '');
+  /* 以网页层版本为准：外壳里的 ZXT_VERSION 是编译时写死的，改它要重编 exe；
+     两个号不一致时把鼠标停在版本号上能看到外壳那一个，免得对不上账 */
+  const webVer = window.ZXT_WEB_VERSION ? String(window.ZXT_WEB_VERSION) : '';
+  const shellVer = window.ZXT_VERSION ? String(window.ZXT_VERSION) : '';
+  const shownVer = webVer || shellVer;
+  if (verNum && shownVer) verNum.textContent = 'v' + shownVer.replace(/\.0$/, '');
+  if (verNum && webVer && shellVer && webVer !== shellVer) {
+    verNum.title = `网页层 v${webVer} · 外壳 v${shellVer}`;
+  }
 
   /* ---------- 1. 标题栏 ---------- */
   const SVG_MIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
