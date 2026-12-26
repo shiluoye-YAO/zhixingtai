@@ -930,6 +930,23 @@ const ViewModel = {
       U.toast('日志已清空，数据没动', 'ok');
       App.render();
     },
+    'data.health': () => {
+      if (typeof Health === 'undefined') { U.toast('体检模块没加载上，重启一下试试', 'warn'); return; }
+      const r = Health.report(DB.state, U.todayISO());
+      const dot = { warn: '#e5484d', info: '#3d9be9' };
+      const body = r.items.length
+        ? `<div style="display:flex;flex-direction:column;gap:13px">${r.items.map(it => `<div style="display:flex;gap:9px">
+            <span style="width:8px;height:8px;border-radius:50%;margin-top:7px;flex:none;background:${dot[it.level] || dot.info}"></span>
+            <div><div>${U.esc(it.text)}</div><div class="small muted" style="margin-top:3px">${U.esc(it.hint || '')}</div></div>
+          </div>`).join('')}</div>`
+        : '<p style="margin:0">没发现问题：逾期、截止、估时、重复、停滞都正常。</p>';
+      U.modal({
+        title: '清单体检',
+        wide: true,
+        body: `<p class="small muted" style="margin:0 0 12px">共 ${r.total} 条任务（${r.open} 条未完成），数据约 ${r.kb} KB。只读检查，不改任何数据。</p>${body}`,
+        footer: '<button class="btn" data-modal-close>知道了</button>'
+      });
+    },
     'data.ics': () => {
       const pad = n => String(n).padStart(2, '0');
       const stamp = (d, hm) => `${d.replace(/-/g, '')}T${hm.replace(':', '')}00`;
