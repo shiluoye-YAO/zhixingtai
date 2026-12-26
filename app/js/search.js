@@ -48,7 +48,7 @@ const Search = (() => {
       group: '日程', icon: '日', title: e.title, sub: `${U.fmtShort(e.date)} ${e.start}–${e.end}${e.repeat ? ' · 每周' : ''}`,
       go: { view: 'calendar', date: e.date }
     }));
-    DB.state.tasks.filter(t => hit(t.title) || hit(t.course) || hit(t.desc) || (t.steps || []).some(s => hit(s.t))).slice(0, 6).forEach(t => out.push({
+    DB.state.tasks.filter(t => hit(t.title) || hit(t.course) || hit(t.desc) || (t.steps || []).some(s => hit(s.t)) || (t.links || []).some(hit)).slice(0, 6).forEach(t => out.push({
       group: '任务', icon: '任', title: t.title, sub: `${t.course} · ${U.fmtDur(t.est)}${t.due ? ' · ' + U.fmtShort(t.due) + ' 截止' : ''}${t.status === 'done' ? ' · 已完成' : ''}`,
       go: { view: 'study', id: t.id }
     }));

@@ -67,7 +67,7 @@ const ViewStudy = {
     else if (this._f === 'review') list = open.filter(t => t.reviewLevel);
     const pri = { 0: ['高', 'danger'], 1: ['中', 'warn'], 2: ['低', 'ok'] };
     const q = (this._q || '').trim().toLowerCase();
-    if (q) list = list.filter(t => (t.title || '').toLowerCase().includes(q) || (t.course || '').toLowerCase().includes(q) || (t.desc || '').toLowerCase().includes(q) || (t.steps || []).some(s => String(s.t || '').toLowerCase().includes(q)));
+    if (q) list = list.filter(t => (t.title || '').toLowerCase().includes(q) || (t.course || '').toLowerCase().includes(q) || (t.desc || '').toLowerCase().includes(q) || (t.steps || []).some(s => String(s.t || '').toLowerCase().includes(q)) || (t.links || []).some(u => String(u).toLowerCase().includes(q)));
     if (this._course) list = list.filter(t => (t.course || '通用') === this._course);
     if (this._pri !== '') list = list.filter(t => String(t.priority ?? 1) === this._pri);
     const courses = [...new Set(all.map(t => t.course || '通用'))].filter(Boolean);
