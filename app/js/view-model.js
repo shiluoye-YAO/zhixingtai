@@ -153,7 +153,7 @@ const ViewModel = {
           <button class="btn btn-sm" data-act="model.test" data-id="${p.id}">测试连接</button>
           <button class="btn btn-sm" data-act="model.edit" data-id="${p.id}">编辑</button>
           <div class="spacer"></div>
-          <button class="icon-btn" data-act="model.del" data-id="${p.id}" title="移除这个模型">✕</button>
+          <button class="icon-btn" data-act="model.del" data-id="${p.id}" title="移除这个模型" aria-label="移除这个模型">✕</button>
         </div>
       </div>`;
     }).join('');

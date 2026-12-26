@@ -130,8 +130,8 @@ const ViewStudy = {
         <div class="tt">
           <button type="button" class="chk ${t.status === 'done' ? 'on' : ''}" data-act="task.done" data-id="${t.id}" aria-pressed="${t.status === 'done' ? 'true' : 'false'}" aria-label="${t.status === 'done' ? '标记任务为未完成' : '标记任务完成'}">✓</button>
           <b class="task-title" data-act="task.edit" data-id="${t.id}" title="点一下改这条任务">${U.esc(t.title)}</b>
-          <button class="icon-btn" data-act="task.focus" data-id="${t.id}" title="就做这一件，开一个专注">▶</button>
-          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑">✎</button>
+          <button class="icon-btn" data-act="task.focus" data-id="${t.id}" title="就做这一件，开一个专注" aria-label="就做这一件，开一个专注">▶</button>
+          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑" aria-label="编辑">✎</button>
         </div>
         <div class="meta">
           <span class="tag course-tag" data-act="task.courseFilter" data-course="${U.esc(t.course || '通用')}" title="点一下只看这门课" style="--cc:${U.courseColor(t.course || '通用')}">${U.esc(t.course || '通用')}</span>
@@ -351,7 +351,7 @@ const ViewStudy = {
         <div class="kb-card-top">
           <button type="button" class="chk ${t.status === 'done' ? 'on' : ''}" data-act="task.done" data-id="${t.id}" aria-label="${t.status === 'done' ? '标记任务为未完成' : '标记任务完成'}">✓</button>
           <b data-act="task.edit" data-id="${t.id}">${U.esc(t.title)}</b>
-          <button class="icon-btn" data-act="task.focus" data-id="${t.id}" title="专注这一件">▶</button>
+          <button class="icon-btn" data-act="task.focus" data-id="${t.id}" title="专注这一件" aria-label="专注这一件">▶</button>
         </div>
         <div class="kb-meta">
           <span class="tag course-tag" style="--cc:${U.courseColor(t.course || '通用')}">${U.esc(t.course || '通用')}</span>
@@ -365,7 +365,7 @@ const ViewStudy = {
           ${doing ? `<button class="btn btn-sm" data-act="task.pause" data-id="${t.id}">暂停</button>` : `<button class="btn btn-sm btn-primary" data-act="task.start" data-id="${t.id}">开始</button>`}
           <span class="small muted">${doing ? '进行中' : '待做'}</span>
           <span class="spacer"></span>
-          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑">✎</button>
+          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑" aria-label="编辑">✎</button>
         </div>` : `<div class="kb-card-foot"><span class="small muted">已完成 ${t.doneAt ? U.fmtShort(t.doneAt) : ''}</span><span class="spacer"></span><button class="btn btn-sm" data-act="task.again" data-id="${t.id}">再来一次</button></div>`}
       </div>`;
     };

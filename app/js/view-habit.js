@@ -35,8 +35,8 @@ const ViewHabit = {
         <div class="hb-tile-foot">
           <span class="small muted">近 30 天 ${rate.hit}/${rate.days}</span>
           <span class="spacer"></span>
-          <button class="icon-btn" data-act="habit.edit" data-id="${h.id}" title="改名字、换图标、调每周目标">✎</button>
-          <button class="icon-btn" data-act="habit.del" data-id="${h.id}" title="删除">✕</button>
+          <button class="icon-btn" data-act="habit.edit" data-id="${h.id}" title="改名字、换图标、调每周目标" aria-label="改名字、换图标、调每周目标">✎</button>
+          <button class="icon-btn" data-act="habit.del" data-id="${h.id}" title="删除" aria-label="删除">✕</button>
         </div>
       </div>`;
     }).join('')}</div>` : '';

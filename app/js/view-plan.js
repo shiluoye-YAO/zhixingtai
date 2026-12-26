@@ -257,7 +257,7 @@ const ViewPlan = {
         <span class="tpl-d">周${WD[(Number(t.day) || 1) - 1]}</span>
         <b>${U.esc(t.title)}</b>
         <span class="tpl-t">${U.esc(t.start)}–${U.esc(t.end)}</span>
-        <button class="icon-btn" data-act="plan.tplDel" data-id="${t.id}" title="删掉这条">✕</button>
+        <button class="icon-btn" data-act="plan.tplDel" data-id="${t.id}" title="删掉这条" aria-label="删掉这条">✕</button>
       </div>`).join('')
       : `<div class="empty" style="padding:16px"><b>还没有固定安排</b>把每周必做的事（早读、健身、例会）定下来，一键就能铺进日历</div>`;
     return `<div class="card card-pad">

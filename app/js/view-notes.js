@@ -35,7 +35,7 @@ const ViewNotes = {
         <div class="row" style="gap:9px;align-items:flex-start">
           <button type="button" class="chk ${n.done ? 'on' : ''}" data-act="note.toggle" data-id="${n.id}" aria-pressed="${n.done ? 'true' : 'false'}" aria-label="${n.done ? '标记为未完成' : '标记为完成'}">✓</button>
           <div class="nt" style="flex:1" data-act="note.edit" data-id="${n.id}">${U.esc(n.title || '未命名')}</div>
-          <button class="icon-btn" data-act="note.pin" data-id="${n.id}" title="${n.pinned ? '取消置顶' : '置顶'}" style="${n.pinned ? 'color:var(--accent)' : ''}">★</button>
+          <button class="icon-btn" data-act="note.pin" data-id="${n.id}" title="${n.pinned ? '取消置顶' : '置顶'}" style="${n.pinned ? 'color:var(--accent)' : ''}" aria-label="${n.pinned ? '取消置顶' : '置顶'}">★</button>
         </div>
         ${n.content ? `<div class="nc">${U.esc(n.content)}</div>` : ''}
         <div class="nf">
@@ -44,11 +44,11 @@ const ViewNotes = {
           ${n.remindAt && !n.done ? `<span class="tag warn" title="到点会弹窗提醒">⏰ ${U.fmtShort(String(n.remindAt).slice(0, 10))} ${String(n.remindAt).slice(11, 16)}</span>` : ''}
           ${(n.tags || []).map(t => `<span class="tag accent">${U.esc(t)}</span>`).join('')}
           <div class="spacer"></div>
-          ${link ? `<button class="icon-btn" data-act="note.open" data-id="${n.id}" title="用浏览器打开里面的链接">🔗</button>` : ''}
-          <button class="icon-btn" data-act="note.copy" data-id="${n.id}" title="复制标题和内容">⧉</button>
-          <button class="icon-btn" data-act="note.toTask" data-id="${n.id}" title="变成任务，自动排进日历">⤴</button>
-          <button class="icon-btn" data-act="note.toEvent" data-id="${n.id}" title="直接把这条排进日历">📅</button>
-          <button class="icon-btn" data-act="note.del" data-id="${n.id}" title="删除">✕</button>
+          ${link ? `<button class="icon-btn" data-act="note.open" data-id="${n.id}" title="用浏览器打开里面的链接" aria-label="用浏览器打开里面的链接">🔗</button>` : ''}
+          <button class="icon-btn" data-act="note.copy" data-id="${n.id}" title="复制标题和内容" aria-label="复制标题和内容">⧉</button>
+          <button class="icon-btn" data-act="note.toTask" data-id="${n.id}" title="变成任务，自动排进日历" aria-label="变成任务，自动排进日历">⤴</button>
+          <button class="icon-btn" data-act="note.toEvent" data-id="${n.id}" title="直接把这条排进日历" aria-label="直接把这条排进日历">📅</button>
+          <button class="icon-btn" data-act="note.del" data-id="${n.id}" title="删除" aria-label="删除">✕</button>
         </div>
       </div>`;
     }).join('');

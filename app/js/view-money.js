@@ -103,13 +103,13 @@ const ViewMoney = {
       `<button class="chip ${this._cat === c ? 'on' : ''}" data-act="money.cat" data-c="${c}">${ic} ${c}</button>`).join('');
     const recent = (DB.state.money || []).filter(x => x.note).slice(0, 3);
     const fixedCard = `<div class="mn-fixed">
-      <div class="mn-fixed-h"><b>每月固定</b><button class="icon-btn" data-act="money.fixedAdd" title="添加房租、话费、会员订阅">＋</button></div>
+      <div class="mn-fixed-h"><b>每月固定</b><button class="icon-btn" data-act="money.fixedAdd" title="添加房租、话费、会员订阅" aria-label="添加房租、话费、会员订阅">＋</button></div>
       ${fixed.length ? fixed.map(x => `<div class="mn-fixed-row ${isPaid(x) ? 'is-paid' : ''}">
         <span class="mn-fixed-n">${this.iconOf(x.cat)} ${U.esc(x.name)}</span>
         <span class="small muted">每月 ${Number(x.day) || 1} 号</span>
         <b>¥${(Number(x.amount) || 0).toFixed(2)}</b>
         <button class="fx-paid ${isPaid(x) ? 'on' : ''}" data-act="money.fixedPaid" data-id="${x.id}" title="${isPaid(x) ? '本月已交，点一下撤销' : '这个月交过了就点一下'}"${ym === ymNow ? '' : ' style="display:none"'}>${isPaid(x) ? '✓' : '○'}</button>
-        <button class="icon-btn" data-act="money.fixedDel" data-id="${x.id}" title="删掉这一项">✕</button>
+        <button class="icon-btn" data-act="money.fixedDel" data-id="${x.id}" title="删掉这一项" aria-label="删掉这一项">✕</button>
       </div>`).join('') : `<div class="small muted" style="margin:6px 0 8px">房租、话费、会员订阅，记在这里每月心里有数</div>`}
       ${fixed.length ? `<div class="mn-fixed-sum">合计 <b>¥${fixedSum.toFixed(2)}</b> / 月${ym === ymNow ? (unpaid.length ? ` · 本月待交 <b class="warn-txt">¥${unpaidSum.toFixed(2)}</b>` : ' · 本月都交齐了') : ''}</div>` : ''}
     </div>`;
@@ -150,7 +150,7 @@ const ViewMoney = {
           <i class="mn-ic">${this.iconOf(x.cat)}</i>
           <div class="mn-t"><b>${U.esc(x.note || x.cat)}</b><span>${U.esc(x.cat)}</span></div>
           <div class="mn-v">${x.type === 'in' ? '+' : '-'}¥${Number(x.amount).toFixed(2)}</div>
-          <button class="icon-btn" data-act="money.del" data-id="${x.id}" title="删除">✕</button>
+          <button class="icon-btn" data-act="money.del" data-id="${x.id}" title="删除" aria-label="删除">✕</button>
         </div>`).join('')}
       </div>`;
     }).join('') : `<div class="empty"><b>${Number(mo)} 月还没有记录</b>上面填个金额点「记下」，或者在底部说一句「午饭 25 块」</div>`;

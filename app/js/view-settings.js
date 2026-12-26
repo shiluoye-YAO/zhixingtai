@@ -598,7 +598,7 @@ const ViewSettings = {
         <div class="txt"><b>${U.esc(x.name || x.title || '未命名')}</b><span>${type === 'tasks'
           ? U.esc((x.course || '通用') + ' · 约 ' + U.fmtDur(x.est || 60) + ((x.steps || []).length ? ' · ' + x.steps.length + ' 步' : '') + (x.desc ? ' · 带要求' : ''))
           : U.esc((x.type || '安排') + ' · ' + U.fmtDur(x.min || 60) + (x.place ? ' · ' + x.place : ''))}</span></div>
-        <button class="icon-btn" data-tpl-del="${type}:${x.id}" title="删掉这个模板">✕</button>
+        <button class="icon-btn" data-tpl-del="${type}:${x.id}" title="删掉这个模板" aria-label="删掉这个模板">✕</button>
       </div>`;
       return `<div class="small muted" style="margin:-2px 0 8px">模板只存标题、时长、步骤和要求，不占日程；新建时点一下就会填进去。</div>
         <b class="small">任务模板 ${tasks.length}</b>

@@ -312,6 +312,34 @@
       ok('跨午夜工作时段', inWorkHours(overnight, new Date(2026, 11, 19, 1, 0)) === true && inWorkHours(overnight, new Date(2026, 11, 20, 1, 0)) === false, '周六 01:00 算周五夜班，周日 01:00 不算');
     } catch (e) { ok('时间台账面板', false, e.message); }
 
+    try {
+      const iso = '2026-12-27';
+      const hi = { title: '高优先逾期', course: 'X', priority: 0, status: 'doing', due: '2026-12-15', est: 60 };
+      const lo = { title: '低优先逾期', course: 'X', priority: 2, status: 'doing', due: '2026-12-15', est: 60 };
+      const far = { title: '高优先远期', course: 'X', priority: 0, status: 'todo', due: '2027-03-01', est: 60 };
+      ok('紧急度：同逾期日高优先更急', taskUrgency(hi, iso) > taskUrgency(lo, iso), `${taskUrgency(hi, iso)} vs ${taskUrgency(lo, iso)}`);
+      ok('紧急度：逾期比远期急', taskUrgency(lo, iso) > taskUrgency(far, iso), `${taskUrgency(lo, iso)} vs ${taskUrgency(far, iso)}`);
+      const mHtml = ViewStudy.matrixHtml([hi, lo, far], iso);
+      ok('四象限分格：高优先逾期在重要·紧急', mHtml.indexOf('高优先逾期') > 0 && mHtml.indexOf('高优先逾期') < mHtml.indexOf('重要 · 不紧急'), '按判定规则落格');
+      ok('四象限分格：低优先逾期在紧急·不重要', mHtml.indexOf('低优先逾期') > mHtml.indexOf('紧急 · 不重要'), '按判定规则落格');
+    } catch (e) { ok('紧急度与四象限', false, e.message); }
+
+    try {
+      const clean = Health.report({ settings: { focusMin: 25 }, tasks: [] }, '2026-12-27');
+      ok('清单体检：空数据不报问题', clean && clean.items.length === 0, clean && clean.items.length);
+      const pmState = { settings: { focusMin: 25 }, tasks: [
+        { title: 'A', course: 'X', status: 'done', est: 60, pomodoro: 4 },
+        { title: 'B', course: 'X', status: 'done', est: 60, pomodoro: 4 },
+        { title: 'C', course: 'X', status: 'done', est: 60, pomodoro: 4 },
+        { title: 'D', course: 'X', status: 'doing', est: 60, pomodoro: 1 }
+      ] };
+      const r2 = Health.report(pmState, '2026-12-27');
+      const t2 = r2.items.map(x => x.text).join('|');
+      ok('清单体检：番茄数换算真实用时', /1\.7 倍/.test(t2), t2 || '没报偏差');
+      ok('清单体检：有番茄不算假进行中', !/没有专注记录/.test(t2), t2 || '正常');
+      ok('错误日志接口可用', !!(window.ZxtErrorLog && typeof ZxtErrorLog.list === 'function'), typeof window.ZxtErrorLog);
+    } catch (e) { ok('清单体检', false, e.message); }
+
     const fail = results.filter(x => !x.pass).length;
     return { pass: results.length - fail, fail, results };
   };

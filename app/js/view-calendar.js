@@ -109,9 +109,9 @@ const ViewCalendar = {
           </div>
         </div>
         <div class="acts">
-          ${series ? `<button class="icon-btn" data-act="event.skip" data-id="${ev.id}" data-date="${sel}" title="只跳过这一次，其他周照常">⊘</button>` : ''}
-          <button class="icon-btn" data-act="event.edit" data-id="${ev.id}" title="编辑">✎</button>
-          <button class="icon-btn" data-act="event.del" data-id="${ev.id}" title="删除">✕</button>
+          ${series ? `<button class="icon-btn" data-act="event.skip" data-id="${ev.id}" data-date="${sel}" title="只跳过这一次，其他周照常" aria-label="只跳过这一次，其他周照常">⊘</button>` : ''}
+          <button class="icon-btn" data-act="event.edit" data-id="${ev.id}" title="编辑" aria-label="编辑">✎</button>
+          <button class="icon-btn" data-act="event.del" data-id="${ev.id}" title="删除" aria-label="删除">✕</button>
         </div>
       </div>`).join('') : `<div class="empty" style="padding:22px"><b>这天是空的</b>可以休息，也可以加个安排</div>`;
 
@@ -129,8 +129,8 @@ const ViewCalendar = {
         <button type="button" class="chk" data-act="task.done" data-id="${t.id}" aria-pressed="false" aria-label="标记任务完成" title="标记完成">✓</button>
         <div class="txt"><b>${U.esc(t.title)}</b><span>${t.due < sel ? '已逾期 · ' : ''}${U.esc(t.course || '通用')} · 预计 ${U.fmtDur(t.est)}${t.dueTime ? ' · ' + U.esc(t.dueTime) + ' 前' : ''}</span></div>
         <div class="acts" style="gap:2px">
-          <button class="icon-btn" data-act="today.focus" data-id="${t.id}" title="现在开始专注这个任务">▶</button>
-          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑任务">✎</button>
+          <button class="icon-btn" data-act="today.focus" data-id="${t.id}" title="现在开始专注这个任务" aria-label="现在开始专注这个任务">▶</button>
+          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑任务" aria-label="编辑任务">✎</button>
         </div>
       </div>`).join('')}
     </div>` : '';
@@ -140,7 +140,7 @@ const ViewCalendar = {
         <button type="button" class="chk" data-act="note.toggle" data-id="${n.id}" aria-pressed="false" aria-label="标记事项处理完" title="标记处理完">✓</button>
         <div class="txt"><b>${U.esc(n.title)}</b><span>${U.esc(String(n.content || '').replace(/\s+/g, ' ').slice(0, 46)) || '注意事项'}</span></div>
         <div class="acts" style="gap:2px">
-          <button class="icon-btn" data-act="note.edit" data-id="${n.id}" title="编辑这条注意事项">✎</button>
+          <button class="icon-btn" data-act="note.edit" data-id="${n.id}" title="编辑这条注意事项" aria-label="编辑这条注意事项">✎</button>
         </div>
       </div>`).join('')}
     </div>` : '';

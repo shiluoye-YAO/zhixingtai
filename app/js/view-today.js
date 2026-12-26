@@ -171,7 +171,7 @@ const ViewToday = {
       <div class="mini-item">
         <span class="dot ${t.priority === 0 ? 'hi' : t.priority === 2 ? 'lo' : 'mid'}"></span>
         <div class="txt"><b>${U.esc(t.title)}</b><span>${U.esc(t.course)} · 预计 ${U.fmtDur(t.est)} · ${t.due < iso ? '已逾期' : '今天到期'}${t.dueTime ? ' ' + t.dueTime : ''}</span></div>
-        <button class="icon-btn" data-act="task.done" data-id="${t.id}" title="标记完成">✓</button>
+        <button class="icon-btn" data-act="task.done" data-id="${t.id}" title="标记完成" aria-label="标记完成">✓</button>
       </div>`).join('') : `<div class="empty" style="padding:20px">今天没有到期的任务，状态不错</div>`;
 
     const pinned = DB.state.notes.filter(n => !n.done && (n.pinned || (n.due && n.due <= iso) || (n.remindAt && String(n.remindAt).slice(0, 10) === iso))).slice(0, 4);

@@ -63,8 +63,8 @@ const Countdown = {
               <div class="cd-date">${U.esc(c.nextDate)} · ${this.text(c)}${c.lunarYearly ? ' · 每年农历' : c.yearly ? ' · 每年重复' : ''}</div>
               ${c.note ? `<div class="cd-note">${U.esc(c.note)}</div>` : ''}
             </div>
-            <button class="icon-btn" data-act="cd.edit" data-id="${c.id}" title="编辑">✎</button>
-            <button class="icon-btn" data-act="cd.del" data-id="${c.id}" title="删除">×</button>
+            <button class="icon-btn" data-act="cd.edit" data-id="${c.id}" title="编辑" aria-label="编辑">✎</button>
+            <button class="icon-btn" data-act="cd.del" data-id="${c.id}" title="删除" aria-label="删除">×</button>
           </div>`).join('') : `<div class="empty">还没有倒数日。加一个「考研初试」「论文答辩」，心里有数。</div>`}
       </div>
       <div class="cd-form">

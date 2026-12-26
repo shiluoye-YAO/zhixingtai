@@ -221,7 +221,7 @@ const ViewStats = {
       return `<div class="mini-item">
         <span class="dot ${late ? 'hi' : today ? 'mid' : 'lo'}"></span>
         <div class="txt"><b>${U.esc(t.title)}</b><span>🔁 第 ${t.reviewLevel} 轮 · ${t.due ? (late ? '该回顾了（' + U.fmtShort(t.due) + '）' : today ? '今天回顾' : U.fmtShort(t.due) + ' 回顾') : '未排日期'} · ${U.fmtDur(t.est)}</span></div>
-        <button class="icon-btn" data-act="task.done" data-id="${t.id}" title="这次回顾过了">✓</button>
+        <button class="icon-btn" data-act="task.done" data-id="${t.id}" title="这次回顾过了" aria-label="这次回顾过了">✓</button>
       </div>`;
     }).join('');
     return `<div class="card card-pad mt16">
