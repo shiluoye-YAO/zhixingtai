@@ -910,6 +910,26 @@ const ViewModel = {
       U.download('知行台-日程任务事项-' + U.todayISO() + '.csv', csvText(), 'text/csv;charset=utf-8');
       U.toast('表格已导出，Excel / WPS 可以直接打开', 'ok');
     },
+    'data.errlog': () => {
+      const list = (window.ZxtErrorLog ? window.ZxtErrorLog.list() : []).slice().reverse();
+      if (!list.length) { U.toast('没有记录到错误，一切正常', 'ok'); return; }
+      const rows = list.map(e => `<div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,.22)">
+        <b>${U.esc(e.kind)}</b> <span style="opacity:.6">${U.esc(e.t)}</span><br>
+        <span>${U.esc(e.msg)}</span>
+        ${e.src ? `<br><i style="opacity:.6">${U.esc(e.src)}${e.line ? ':' + e.line : ''}</i>` : ''}
+      </div>`).join('');
+      U.modal({
+        title: '运行日志（最近 ' + list.length + ' 条）',
+        wide: true,
+        body: `<p style="opacity:.7;margin:0 0 10px">这里只记页面报错，不含你的任务、日程和钥匙。发给别人排查前先看一眼有没有敏感内容。</p>${rows}`,
+        footer: '<button class="btn" data-modal-close>关闭</button>'
+      });
+    },
+    'data.errlog.clear': () => {
+      if (window.ZxtErrorLog) window.ZxtErrorLog.clear();
+      U.toast('日志已清空，数据没动', 'ok');
+      App.render();
+    },
     'data.ics': () => {
       const pad = n => String(n).padStart(2, '0');
       const stamp = (d, hm) => `${d.replace(/-/g, '')}T${hm.replace(':', '')}00`;

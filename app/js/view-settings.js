@@ -21,6 +21,7 @@ const ViewSettings = {
 
   render() {
     const s = DB.state.settings || {};
+    const errCount = (window.ZxtErrorLog ? window.ZxtErrorLog.list().length : 0);
     const kb = (() => {
       const n = JSON.stringify(DB.state).length;
       return n > 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -298,6 +299,8 @@ const ViewSettings = {
             <button class="btn" data-act="data.merge" title="把另一份 JSON 或 .zxt 备份里的内容加进来，不覆盖现在的东西">合并导入</button>
             <button class="btn" data-act="data.ics">导出日程到系统日历</button>
             <button class="btn" data-act="data.csv" title="导出日程、任务、事项为 CSV，Excel / WPS 可直接打开">导出表格（CSV）</button>
+            <button class="btn" data-act="data.errlog" title="页面报错时会自动记在这里，出问题先看它">运行日志${errCount ? `（${errCount} 条错误）` : '（无错误）'}</button>
+            ${errCount ? '<button class="btn" data-act="data.errlog.clear" title="清空后不影响任何数据">清空日志</button>' : ''}
           </div>
         </div>
         <div class="data-group">
