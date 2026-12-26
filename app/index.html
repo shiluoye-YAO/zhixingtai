@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知行台 · 行程与任务管家</title>
+<link rel="icon" href="assets/app.ico">
+<link rel="apple-touch-icon" href="assets/icon-256.png">
+<link rel="stylesheet" href="css/style.css?v=569">
+</head>
+<body>
+<a class="skip-link" href="#view">跳到主要内容</a>
+<div id="app">
+
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">知</div>
+      <div class="brand-text">
+        <strong>知行台</strong>
+        <span>行程 · 任务 · 自动排</span>
+      </div>
+    </div>
+
+    <nav id="nav" class="nav" aria-label="主导航">
+      <div class="nav-sec">日常</div>
+      <button class="nav-item" data-view="today" title="今日">
+        <svg viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="4"/></svg>
+        <span>今日</span>
+      </button>
+      <button class="nav-item" data-view="calendar" title="日程">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+        <span>日程</span>
+      </button>
+      <button class="nav-item" data-view="study" title="任务">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 19a2 2 0 0 1 2-2h14"/></svg>
+        <span>任务</span>
+      </button>
+      <button class="nav-item" data-view="notes" title="事项">
+        <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span>事项</span>
+      </button>
+
+      <div class="nav-sec">生活</div>
+      <button class="nav-item" data-view="money" title="记账">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8.2l3 4 3-4M12 12.2v4.2M9.6 12.4h4.8M9.6 14.8h4.8"/></svg>
+        <span>记账</span>
+      </button>
+      <button class="nav-item" data-view="habit" title="习惯">
+        <svg viewBox="0 0 24 24"><path d="M4 6.5l2 2 3-3.2M4 13l2 2 3-3.2M4 19.5l2 2 3-3.2M13 7.5h7M13 14h7M13 20.5h7"/></svg>
+        <span>习惯</span>
+      </button>
+      <button class="nav-item" data-view="stats" title="回顾">
+        <svg viewBox="0 0 24 24"><path d="M5 20v-6M12 20V5M19 20v-9"/></svg>
+        <span>回顾</span>
+      </button>
+
+      <div class="nav-sec">系统</div>
+      <button class="nav-item" data-view="plan" title="自动排期">
+        <svg viewBox="0 0 24 24"><path d="M4 6h6M4 12h9M4 18h5"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="17" r="2"/><path d="M18 8v7"/></svg>
+        <span>自动排期</span>
+      </button>
+      <button class="nav-item" data-view="profile" title="我的档案">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+        <span>我的档案</span>
+      </button>
+      <button class="nav-item" data-view="model" title="模型">
+        <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>
+        <span>模型</span>
+      </button>
+      <button class="nav-item" data-view="settings" title="设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5l1.2 2.3 2.6-.6.6 2.6 2.3 1.2-1.3 2.3 1.3 2.3-2.3 1.2-.6 2.6-2.6-.6L12 20.5l-1.2-2.3-2.6.6-.6-2.6-2.3-1.2L6.6 12 5.3 9.7l2.3-1.2.6-2.6 2.6.6z"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <button class="ghost-btn ghost-drop" data-act="ingest.open" title="把课表、通知、作业要求、截图、录屏丢进来（Ctrl+O 直接选文件）">
+        <svg class="bi-drop" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M8 8l4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span>投喂资料</span>
+      </button>
+      <button class="ghost-btn" data-act="app.theme" title="切换深浅色（Ctrl/⌘ + J）">
+        <span id="themeIcon">◐</span> 主题
+      </button>
+      <button class="ghost-btn" data-act="remind.toggle" id="remindBtn" title="到点提醒">
+        <svg class="bi-bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a5 5 0 0 0-5 5v3.1L5.4 15.2h13.2L17 11.6V8.5a5 5 0 0 0-5-5z"/><path d="M9.8 18a2.2 2.2 0 0 0 4.4 0"/></svg><span id="remindLabel">提醒</span>
+      </button>
+      <button class="ghost-btn" data-act="app.help" title="使用说明">？帮助</button>
+      <div class="ver"><span id="verNum">v5.69</span> · <span id="verWhere">本地运行</span></div>
+      <div class="kbd-tip">Ctrl+K 说一句 · Ctrl+/ 键位</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="tb-left">
+        <h1 id="viewTitle" aria-live="polite">今日</h1>
+        <p id="viewSub"></p>
+      </div>
+      <div class="tb-right">
+        <div class="llm-chip" data-act="nav.goto" data-view="model" id="llmChip" title="当前模型路由状态"></div>
+        <button class="btn to-top" id="toTop" type="button" title="回到顶部" aria-label="回到顶部">↑</button>
+        <button class="btn" data-act="ingest.open" title="课表、通知、作业要求、截图、录屏丢进来（Ctrl+O / Ctrl+Alt+F）">
+          <svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M8 8l4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>投喂
+        </button>
+        <button class="btn tb-search" data-act="search.open" title="全局搜索（Ctrl+F）">
+          <svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>搜索
+        </button>
+        <button class="btn tb-ai" data-act="chat.open" title="问 AI：会先看你当前的日程和任务（Ctrl+Shift+A）">
+          <svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg><span>问 AI</span>
+        </button>
+        <button class="btn btn-primary" data-act="dock.open" title="快捷键 Ctrl + K">
+          <svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h7"/></svg>说一句
+        </button>
+      </div>
+    </header>
+    <section id="view" class="view" tabindex="-1" aria-label="主要内容"></section>
+  </main>
+</div>
+
+<!-- 底部指令条：说一句话就自动记事、排期、跳页 -->
+<div id="dock" class="dock">
+  <div class="dock-result" id="dockResult" role="region" aria-label="一句话结果"></div>
+  <div class="dock-wrap">
+    <div class="dock-status" id="dockStatus" role="status" aria-live="polite"></div>
+    <div class="dock-hints" id="dockHints"></div>
+    <form class="dock-bar" id="dockForm" autocomplete="off">
+      <button type="button" class="dock-mic dock-clip" id="dockClip" data-act="ingest.pick" title="投喂文件：课表、通知、作业要求、截图、录屏（Ctrl+O / Ctrl+Alt+F）" aria-label="投喂文件">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M8 8l4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+      </button>
+      <button type="button" class="dock-mic" id="dockMic" title="语音输入：按住说话，松手结束；也可以轻点一下保持录音、再点一下结束；没配语音时会退回 Windows 听写" aria-label="语音输入">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/></svg>
+      </button>
+      <input id="dockInput" type="text" spellcheck="false" aria-label="一句话指令，也可以粘贴文件或截图"
+        placeholder="说一句：明天三点开会，周五交论文 3 小时">
+      <button type="submit" class="dock-send" id="dockSend" title="回车执行">
+        <span>执行</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>
+    <div class="dock-foot">
+      <span><b>回车</b> 执行 · <b>↑</b> 上一条 · <b>Ctrl K</b> 唤出</span>
+      <span class="row" style="gap:12px">
+        <button type="button" class="dock-more" data-act="quick.open">详细填写</button>
+        <span class="dock-ai" id="dockAi"></span>
+      </span>
+    </div>
+  </div>
+</div>
+
+<div id="modalRoot"></div>
+<div id="toastRoot" role="status" aria-live="polite" aria-atomic="false"></div>
+
+<script src="js/keys.local.js?v=569"></script>
+<script src="vendor/qrcode.min.js?v=1"></script>
+<script src="js/lunar.min.js?v=1"></script>
+<script src="js/util.js?v=569"></script>
+<script src="js/store.js?v=569"></script>
+<script src="js/plugins.js?v=569"></script>
+<script src="js/automation.js?v=569"></script>
+<script src="js/llm.js?v=569"></script>
+  <script src="js/weather.js?v=569"></script>
+<script src="js/planner.js?v=569"></script>
+<script src="js/engine.js?v=569"></script>
+<script src="js/view-today.js?v=569"></script>
+<script src="js/view-calendar.js?v=569"></script>
+<script src="js/view-notes.js?v=569"></script>
+<script src="js/view-study.js?v=569"></script>
+<script src="js/view-plan.js?v=569"></script>
+<script src="js/view-profile.js?v=569"></script>
+<script src="js/cryptobackup.js?v=569"></script>
+<script src="js/caldav.js?v=569"></script>
+<script src="js/cloudsync.js?v=569"></script>
+<script src="js/view-model.js?v=569"></script>
+<script src="js/view-money.js?v=569"></script>
+<script src="js/view-habit.js?v=569"></script>
+<script src="js/view-stats.js?v=569"></script>
+<script src="js/countdown.js?v=569"></script>
+  <script src="js/snapshot.js?v=569"></script>
+<script src="js/view-settings.js?v=569"></script>
+<script src="js/shortcuts.js?v=569"></script>
+<script src="js/search.js?v=569"></script>
+<script src="js/remind.js?v=569"></script>
+<script src="js/focus.js?v=569"></script>
+<script src="js/ingest.js?v=569"></script>
+<script src="js/asr.js?v=569"></script>
+<script src="js/desktop.js?v=569"></script>
+<script src="js/undo.js?v=569"></script>
+  <script src="js/chat.js?v=569"></script>
+  <script src="js/app.js?v=569"></script>
+<script src="js/palette.js?v=569"></script>
+<script src="js/api.js?v=569"></script>
+<script src="js/dock.js?v=569"></script>
+<script src="js/selftest.js?v=569"></script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

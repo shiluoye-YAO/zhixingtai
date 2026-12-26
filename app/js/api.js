@@ -1,0 +1,431 @@
+/* ============ 知行台本地 API（给 MCP 客户端用） ============
+   只在桌面版里生效：C# 外壳把 MCP 请求转成 window.ZxtApi.callSync(name, args)。
+   所有读写都走页面里的 DB，和按钮操作是同一条路径；不绕过加密、不读 Key。 */
+(function () {
+  'use strict';
+
+  const str = (v, def) => (v == null ? (def == null ? '' : def) : String(v));
+  const num = (v, def) => { const n = Number(v); return isFinite(n) ? n : def; };
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  const isoDate = (v) => {
+    const s = str(v).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : U.todayISO();
+  };
+  const time = (v, def) => {
+    const m = U.toMin(v);
+    return (m == null || !isFinite(m) || m < 0 || m > 1439) ? def : U.toTime(m);
+  };
+  const priority = (v) => { const n = num(v, 1); return n <= 0 ? 0 : n >= 2 ? 2 : 1; };
+  const REPEATS = ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly'];
+  const repeatOf = (v) => { const s = str(v); return REPEATS.indexOf(s) >= 0 ? s : ''; };
+  const dateOf = (v) => {
+    if (v == null || v === '') return '';
+    if (typeof v === 'number' || /^\d{12,13}$/.test(String(v))) {
+      const d = new Date(Number(v));
+      return isNaN(d.getTime()) ? '' : U.isoDate(d);
+    }
+    const s = String(v).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  };
+  const addRepeat = (iso, kind) => {
+    if (kind === 'daily') return U.addDays(iso, 1);
+    if (kind === 'weekdays') {
+      let d = U.addDays(iso, 1), guard = 0;
+      while ((U.weekday(d) === 0 || U.weekday(d) === 6) && guard++ < 7) d = U.addDays(d, 1);
+      return d;
+    }
+    if (kind === 'weekly') return U.addDays(iso, 7);
+    if (kind === 'biweekly') return U.addDays(iso, 14);
+    const d = U.fromISO(iso), day = d.getDate();
+    d.setDate(1); d.setMonth(d.getMonth() + 1);
+    const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, dim));
+    return U.isoDate(d);
+  };
+  const nextRepeatDue = (t) => {
+    if (!t || !t.repeat) return '';
+    let next = addRepeat(dateOf(t.due) || U.todayISO(), t.repeat);
+    let guard = 0;
+    while (next <= U.todayISO() && guard++ < 36) next = addRepeat(next, t.repeat);
+    return next;
+  };
+
+  const taskView = (t) => ({
+    id: t.id,
+    title: t.title,
+    course: t.course || '通用',
+    status: t.status || 'todo',
+    due: t.due || '',
+    dueTime: t.dueTime || '',
+    est: num(t.est, 0),
+    spent: num(t.spent, 0),
+    priority: t.priority == null ? 1 : t.priority,
+    prefer: t.prefer || '',
+    after: t.after || '',
+    repeat: t.repeat || '',
+    repeatUntil: t.repeatUntil || '',
+    repeatFrom: t.repeatFrom || '',
+    steps: (t.steps || []).map(s => ({ title: s.title || s.t || '', done: !!s.done })),
+    doneSteps: (t.steps || []).filter(s => s.done).length,
+    totalSteps: (t.steps || []).length
+  });
+
+  const eventView = (e) => ({
+    id: e.id, title: e.title, date: e.date, start: e.start, end: e.end,
+    place: e.place || '', type: e.type || '其他', note: e.note || '',
+    auto: !!e.auto, repeat: e.repeat || null
+  });
+
+  const noteView = (n) => ({
+    id: n.id, title: n.title, content: n.content || '', due: n.due || '',
+    priority: n.priority == null ? 1 : n.priority, done: !!n.done,
+    pinned: !!n.pinned, tags: n.tags || []
+  });
+
+  const habitView = (h, iso) => ({
+    id: h.id, name: h.name, icon: h.icon || '✅', target: num(h.target, 7),
+    remind: h.remind || '', checked: DB.isChecked(h.id, iso || U.todayISO()),
+    streak: (() => { try { return DB.habitStreak(h.id); } catch (_) { return 0; } })()
+  });
+
+  const afterWrite = () => {
+    /* MCP 返回先走，界面稍后刷新；写操作和手动点按钮落的是同一份数据 */
+    setTimeout(() => {
+      try { if (window.Engine && Engine.replan) Engine.replan({ quiet: true }); } catch (_) { }
+      try { if (window.App && App.render) App.render(); } catch (_) { }
+    }, 30);
+  };
+
+  const tools = [
+    { name: 'get_today', description: '读取今天的日程、未完成任务、未完成事项、习惯打卡和今天记账。', inputSchema: { type: 'object', properties: {} } },
+    { name: 'list_tasks', description: '列出任务，可按状态、课程、截止日期过滤。默认只返回未完成。', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['todo', 'doing', 'done', 'all'] }, course: { type: 'string' }, due_before: { type: 'string', description: 'YYYY-MM-DD' }, limit: { type: 'number' } } } },
+    { name: 'create_task', description: '新建一个任务；会立刻写进知行台，并触发自动排期。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, est: { type: 'number', description: '预计分钟，5–480' }, due: { type: 'string', description: 'YYYY-MM-DD' }, dueTime: { type: 'string', description: 'HH:MM' }, course: { type: 'string' }, priority: { type: 'number', enum: [0, 1, 2] }, prefer: { type: 'string' }, after: { type: 'string', description: '前置任务 id' }, repeat: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly'], description: '重复规则；普通任务不填' }, repeatUntil: { type: 'string', description: '重复截止日 YYYY-MM-DD' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'] } },
+    { name: 'add_event', description: '新建一条日程；会立刻写进知行台。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD，默认今天' }, start: { type: 'string', description: 'HH:MM' }, end: { type: 'string', description: 'HH:MM' }, place: { type: 'string' }, type: { type: 'string' }, note: { type: 'string' } }, required: ['title'] } },
+    { name: 'plan_day', description: '按当前任务和空档生成一份排期建议；只计算不写入。', inputSchema: { type: 'object', properties: { horizon: { type: 'number', description: '排几天，1–30' }, max_minutes: { type: 'number' } } } },
+    { name: 'update_task', description: '修改已有任务；只改传进来的字段。', inputSchema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, due: { type: 'string' }, dueTime: { type: 'string' }, est: { type: 'number' }, priority: { type: 'number', enum: [0, 1, 2] }, course: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'done'] }, repeat: { type: 'string', enum: ['', 'daily', 'weekdays', 'weekly', 'biweekly', 'monthly'] }, repeatUntil: { type: 'string' } }, required: ['id'] } },
+    { name: 'complete_task', description: '把任务标记完成；如果是重复任务，会按周期自动生成下一条，并清掉今天及以后的自动排期块。', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+    { name: 'add_note', description: '记一条事项；会立刻写进知行台。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, content: { type: 'string' }, due: { type: 'string' }, priority: { type: 'number', enum: [0, 1, 2] } }, required: ['title'] } },
+    { name: 'list_notes', description: '列出事项，默认只返回未完成。', inputSchema: { type: 'object', properties: { include_done: { type: 'boolean' }, limit: { type: 'number' } } } },
+    { name: 'list_habits', description: '读取习惯、今天是否打卡和连续天数。', inputSchema: { type: 'object', properties: {} } },
+    { name: 'check_habit', description: '给某个习惯打卡（默认今天）；已经打过就保持已打。', inputSchema: { type: 'object', properties: { id: { type: 'string' }, date: { type: 'string' } }, required: ['id'] } },
+    { name: 'add_money', description: '记一笔收支；会立刻写进知行台。', inputSchema: { type: 'object', properties: { amount: { type: 'number' }, type: { type: 'string', enum: ['out', 'in'] }, category: { type: 'string' }, note: { type: 'string' }, date: { type: 'string' } }, required: ['amount', 'type'] } },
+    { name: 'week_overview', description: '汇总从今天起 7 天的日程、截止任务和每天投入。', inputSchema: { type: 'object', properties: {} } },
+    { name: 'get_stats', description: '读取最近一段时间的完成情况、逾期、专注分钟、课程分布、习惯和收支汇总。只读。', inputSchema: { type: 'object', properties: { days: { type: 'number', description: '统计天数 7–365，默认 30' } } } },
+    { name: 'search', description: '在任务、事项和日程里按关键词搜索。只读。', inputSchema: { type: 'object', properties: { query: { type: 'string', description: '要搜的词' }, scope: { type: 'string', enum: ['all', 'task', 'note', 'event'] }, limit: { type: 'number', description: '最多返回 1–100 条，默认 30' } }, required: ['query'] } }
+  ];
+
+  const toolMap = {};
+  tools.forEach(t => { toolMap[t.name] = t; });
+
+  function getToday() {
+    const iso = U.todayISO();
+    const evs = DB.eventsOn(iso).map(x => eventView(x.ev)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    const tasks = DB.state.tasks.filter(t => t.status !== 'done').map(taskView);
+    const notes = DB.state.notes.filter(n => !n.done).slice(0, 30).map(noteView);
+    const habits = (DB.state.habits || []).map(h => habitView(h, iso));
+    const money = (DB.state.money || []).filter(m => String(m.date || '').slice(0, 10) === iso);
+    const spent = money.filter(m => m.type === 'out').reduce((s, m) => s + num(m.amount, 0), 0);
+    const income = money.filter(m => m.type === 'in').reduce((s, m) => s + num(m.amount, 0), 0);
+    return {
+      date: iso, weekday: U.fmtCN(iso),
+      events: evs,
+      tasks: tasks,
+      notes: notes,
+      habits: habits,
+      money: { count: money.length, out: Math.round(spent * 100) / 100, in: Math.round(income * 100) / 100 },
+      counts: { events: evs.length, openTasks: tasks.length, notes: notes.length, habits: habits.length }
+    };
+  }
+
+  function listTasks(a) {
+    const status = str(a.status, 'todo');
+    const course = str(a.course).trim();
+    const dueBefore = str(a.due_before).slice(0, 10);
+    const limit = clamp(num(a.limit, 50), 1, 200);
+    let rows = DB.state.tasks.filter(t => status === 'all' ? true : (t.status || 'todo') === status);
+    if (course) rows = rows.filter(t => String(t.course || '通用') === course);
+    if (dueBefore) rows = rows.filter(t => t.due && t.due <= dueBefore);
+    rows = rows.slice().sort((x, y) => String(x.due || '9999').localeCompare(String(y.due || '9999')) || (x.priority - y.priority));
+    return { total: rows.length, tasks: rows.slice(0, limit).map(taskView) };
+  }
+
+  function createTask(a) {
+    const title = str(a.title).trim();
+    if (!title) throw new Error('title 不能为空');
+    const steps = Array.isArray(a.steps) ? a.steps.map(s => ({ title: str(s).trim(), t: str(s).trim(), done: false })).filter(s => s.title) : [];
+    const repeat = repeatOf(a.repeat);
+    const t = DB.addTask({
+      title: title,
+      est: clamp(num(a.est, 30), 5, 480),
+      due: str(a.due).slice(0, 10),
+      dueTime: time(a.dueTime, ''),
+      course: str(a.course, '通用').trim() || '通用',
+      priority: priority(a.priority),
+      prefer: str(a.prefer),
+      after: str(a.after),
+      repeat: repeat,
+      repeatUntil: repeat ? dateOf(a.repeatUntil) : '',
+      steps: steps
+    });
+    afterWrite();
+    return taskView(t);
+  }
+
+  function addEvent(a) {
+    const title = str(a.title).trim();
+    if (!title) throw new Error('title 不能为空');
+    const date = isoDate(a.date);
+    const start = time(a.start, '09:00');
+    let end = time(a.end, '');
+    if (!end) { const m = U.toMin(start) + 60; end = U.toTime(Math.min(1439, m)); }
+    const ev = DB.addEvent({
+      title: title, date: date, start: start, end: end,
+      place: str(a.place), type: str(a.type, '其他') || '其他', note: str(a.note)
+    });
+    afterWrite();
+    return eventView(ev);
+  }
+
+  function planDay(a) {
+    const horizon = clamp(num(a.horizon, 1), 1, 30);
+    const opts = { horizon: horizon, settings: DB.state.settings };
+    if (a.max_minutes) opts.settings = Object.assign({}, DB.state.settings, { dayEnd: U.toTime(Math.min(1439, U.toMin(DB.state.settings.dayStart || '08:00') + clamp(num(a.max_minutes, 480), 30, 960))) });
+    const plan = Planner.generatePlan(opts);
+    return {
+      from: plan.from, horizon: plan.horizon, totalMin: plan.totalMin,
+      items: (plan.items || []).map(e => ({ date: e.date, start: e.start, end: e.end, title: e.title, taskId: e.taskId, minutes: e.minutes, course: e.course || '' })),
+      unscheduled: (plan.unscheduled || []).map(x => ({ title: x.title, id: x.id, minutes: x.minutes })),
+      conflicts: (plan.conflicts || []).map(x => ({ date: x.date, title: x.title, with: x.with }))
+    };
+  }
+
+  function updateTask(a) {
+    const id = str(a.id).trim();
+    const t = DB.state.tasks.find(x => x.id === id);
+    if (!t) throw new Error('找不到任务：' + id);
+    const patch = {};
+    ['title', 'due', 'course', 'status', 'prefer', 'after'].forEach(k => { if (a[k] != null) patch[k] = str(a[k]); });
+    if (a.dueTime != null) patch.dueTime = time(a.dueTime, '');
+    if (a.est != null) patch.est = clamp(num(a.est, t.est), 5, 480);
+    if (a.priority != null) patch.priority = priority(a.priority);
+    if (a.repeat != null) patch.repeat = repeatOf(a.repeat);
+    if (a.repeatUntil != null || patch.repeat === '') patch.repeatUntil = patch.repeat === '' ? '' : dateOf(a.repeatUntil);
+    DB.updateTask(id, patch);
+    afterWrite();
+    return taskView(DB.state.tasks.find(x => x.id === id));
+  }
+
+  function completeTask(a) {
+    const id = str(a.id).trim();
+    const t = DB.state.tasks.find(x => x.id === id);
+    if (!t) throw new Error('找不到任务：' + id);
+    DB.updateTask(id, { status: 'done', doneAt: Date.now() });
+    let next = null, repeatStopped = '';
+    if (t.repeat) {
+      const nextDue = nextRepeatDue(t);
+      if (t.repeatUntil && nextDue > t.repeatUntil) {
+        repeatStopped = '已到重复截止日 ' + t.repeatUntil + '，不再生成下一条';
+      } else {
+        next = DB.state.tasks.find(x => x.repeatFrom === t.id) || null;
+        if (!next) {
+          const shift = t.due ? U.diffDays(nextDue, dateOf(t.due)) : 0;
+          next = DB.addTask({
+            title: t.title, course: t.course || '通用', est: t.est || 60,
+            due: nextDue, dueTime: t.dueTime || '', remindBefore: t.remindBefore || 0,
+            prefer: t.prefer || '', start: nextDue, priority: t.priority == null ? 1 : t.priority,
+            desc: t.desc || '', repeat: t.repeat, repeatUntil: t.repeatUntil || '', repeatFrom: t.id,
+            after: t.after || '', steps: (t.steps || []).map(s => ({ t: s.t || s.title || '', title: s.title || s.t || '', done: false })),
+            remindAt: t.remindAt && t.due ? U.addDays(String(t.remindAt).slice(0, 10), shift) + String(t.remindAt).slice(10) : ''
+          });
+        }
+      }
+    }
+    afterWrite();
+    return { id: id, title: t.title, status: 'done', next: next ? taskView(next) : null, repeatStopped: repeatStopped };
+  }
+
+  function addNote(a) {
+    const title = str(a.title).trim();
+    if (!title) throw new Error('title 不能为空');
+    const n = DB.addNote({ title: title, content: str(a.content), due: str(a.due).slice(0, 10), priority: priority(a.priority) });
+    afterWrite();
+    return noteView(n);
+  }
+
+  function listNotes(a) {
+    const limit = clamp(num(a.limit, 50), 1, 200);
+    const rows = DB.state.notes.filter(n => a.include_done ? true : !n.done);
+    return { total: rows.length, notes: rows.slice(0, limit).map(noteView) };
+  }
+
+  function listHabits() {
+    const iso = U.todayISO();
+    return { date: iso, habits: (DB.state.habits || []).map(h => habitView(h, iso)) };
+  }
+
+  function checkHabit(a) {
+    const id = str(a.id).trim();
+    const h = (DB.state.habits || []).find(x => x.id === id);
+    if (!h) throw new Error('找不到习惯：' + id);
+    const iso = isoDate(a.date);
+    if (!DB.isChecked(id, iso)) DB.toggleCheck(id, iso);
+    afterWrite();
+    return habitView(h, iso);
+  }
+
+  function addMoney(a) {
+    const amount = Math.round(num(a.amount, 0) * 100) / 100;
+    if (!(amount > 0)) throw new Error('amount 必须大于 0');
+    const m = DB.addMoney({
+      amount: amount,
+      type: str(a.type, 'out') === 'in' ? 'in' : 'out',
+      cat: str(a.category, '其他') || '其他',
+      category: str(a.category, '其他') || '其他',
+      note: str(a.note),
+      date: isoDate(a.date)
+    });
+    afterWrite();
+    return { id: m.id, amount: m.amount, type: m.type, category: m.cat || m.category, note: m.note, date: m.date };
+  }
+
+  function weekOverview() {
+    const start = U.todayISO();
+    const end = U.addDays(start, 6);
+    const days = [];
+    for (let d = start; d <= end; d = U.addDays(d, 1)) {
+      const evs = DB.eventsOn(d).map(x => eventView(x.ev)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+      const min = evs.reduce((s, e) => s + Math.max(0, U.toMin(e.end) - U.toMin(e.start)), 0);
+      days.push({
+        date: d, weekday: U.fmtCN(d), minutes: min,
+        events: evs,
+        dueTasks: DB.state.tasks.filter(t => t.status !== 'done' && t.due === d).map(taskView)
+      });
+    }
+    return {
+      from: start, to: end, days: days,
+      openTasks: DB.state.tasks.filter(t => t.status !== 'done').length,
+      totalMinutes: days.reduce((s, x) => s + x.minutes, 0)
+    };
+  }
+
+  function getStats(a) {
+    const days = clamp(Math.round(num(a.days, 30)), 7, 365);
+    const today = U.todayISO();
+    const from = U.addDays(today, -(days - 1));
+    const tasks = DB.state.tasks || [];
+    const done = tasks.filter(t => t.status === 'done' && dateOf(t.doneAt) >= from);
+    const open = tasks.filter(t => t.status !== 'done');
+    const overdue = open.filter(t => t.due && dateOf(t.due) < today);
+    const dueInRange = tasks.filter(t => t.due && dateOf(t.due) >= from && dateOf(t.due) <= today);
+    const dueDone = dueInRange.filter(t => t.status === 'done');
+    const byCourse = {};
+    tasks.forEach(t => {
+      const c = t.course || '通用';
+      if (!byCourse[c]) byCourse[c] = { count: 0, open: 0, minutes: 0 };
+      byCourse[c].count++;
+      if (t.status !== 'done') byCourse[c].open++;
+      byCourse[c].minutes += num(t.est, 0);
+    });
+    const daily = [];
+    for (let i = 0; i < Math.min(days, 31); i++) {
+      const d = U.addDays(from, i);
+      const evs = DB.eventsOn(d);
+      daily.push({
+        date: d,
+        done: done.filter(t => dateOf(t.doneAt) === d).length,
+        due: tasks.filter(t => t.status !== 'done' && dateOf(t.due) === d).length,
+        eventMinutes: evs.reduce((s, x) => s + Math.max(0, U.toMin(x.ev.end) - U.toMin(x.ev.start)), 0)
+      });
+    }
+    const habits = (DB.state.habits || []).map(h => ({
+      name: h.name, checked: DB.isChecked(h.id, today),
+      streak: (() => { try { return DB.habitStreak(h.id); } catch (_) { return 0; } })()
+    }));
+    const month = today.slice(0, 7);
+    const money = (DB.state.money || []).filter(m => String(m.date || '').slice(0, 7) === month);
+    const moneyOut = money.filter(m => m.type === 'out').reduce((s, m) => s + num(m.amount, 0), 0);
+    const moneyIn = money.filter(m => m.type === 'in').reduce((s, m) => s + num(m.amount, 0), 0);
+    return {
+      from: from, to: today, days: days,
+      tasks: {
+        total: tasks.length, open: open.length, doneInRange: done.length,
+        overdue: overdue.length,
+        todayDue: open.filter(t => dateOf(t.due) === today).length,
+        completionRate: dueInRange.length ? Math.round(dueDone.length / dueInRange.length * 100) : null,
+        focusMinutes: done.reduce((s, t) => s + num(t.spent, 0), 0)
+      },
+      daily: daily,
+      byCourse: Object.keys(byCourse).map(k => ({ course: k, count: byCourse[k].count, open: byCourse[k].open, estMinutes: byCourse[k].minutes })).sort((x, y) => y.count - x.count).slice(0, 8),
+      habits: { total: habits.length, checkedToday: habits.filter(h => h.checked).length, bestStreak: habits.reduce((m, h) => Math.max(m, h.streak), 0), list: habits },
+      money: { month: month, count: money.length, out: Math.round(moneyOut * 100) / 100, in: Math.round(moneyIn * 100) / 100 }
+    };
+  }
+
+  function search(a) {
+    const q = str(a.query).trim();
+    if (!q) throw new Error('query 不能为空');
+    const scope = ['all', 'task', 'note', 'event'].indexOf(str(a.scope, 'all')) >= 0 ? str(a.scope, 'all') : 'all';
+    const limit = clamp(num(a.limit, 30), 1, 100);
+    const needle = q.toLowerCase();
+    const hit = (s) => String(s == null ? '' : s).toLowerCase().indexOf(needle) >= 0;
+    const results = [];
+    if (scope === 'all' || scope === 'task') {
+      DB.state.tasks.forEach(t => {
+        const body = [t.title, t.course, t.desc, (t.steps || []).map(s => s.t || s.title).join(' ')].join(' ');
+        if (hit(body)) results.push({ type: 'task', id: t.id, title: t.title, status: t.status || 'todo', date: t.due || '', snippet: String(body).slice(0, 100) });
+      });
+    }
+    if (scope === 'all' || scope === 'note') {
+      DB.state.notes.forEach(n => {
+        const body = [n.title, n.content, (n.tags || []).join(' ')].join(' ');
+        if (hit(body)) results.push({ type: 'note', id: n.id, title: n.title, status: n.done ? 'done' : 'todo', date: n.due || '', snippet: String(body).slice(0, 100) });
+      });
+    }
+    if (scope === 'all' || scope === 'event') {
+      DB.state.events.forEach(e => {
+        const body = [e.title, e.place, e.note, e.type].join(' ');
+        if (hit(body)) results.push({ type: 'event', id: e.id, title: e.title, status: e.auto ? 'auto' : 'event', date: e.date || '', snippet: String(body).slice(0, 100) });
+      });
+    }
+    const counts = { task: 0, note: 0, event: 0 };
+    results.forEach(r => { counts[r.type]++; });
+    return { query: q, scope: scope, total: results.length, counts: counts, results: results.slice(0, limit) };
+  }
+
+  const handlers = {
+    get_today: getToday,
+    list_tasks: listTasks,
+    create_task: createTask,
+    add_event: addEvent,
+    plan_day: planDay,
+    update_task: updateTask,
+    complete_task: completeTask,
+    add_note: addNote,
+    list_notes: listNotes,
+    list_habits: listHabits,
+    check_habit: checkHabit,
+    add_money: addMoney,
+    week_overview: weekOverview,
+    get_stats: getStats,
+    search: search
+  };
+
+  function callSync(name, args) {
+    try {
+      if (name === '__tools') return { ok: true, result: tools };
+      const fn = handlers[name];
+      if (!fn) return { ok: false, error: '未知工具：' + name };
+      const a = (args && typeof args === 'object') ? args : {};
+      const result = fn(a);
+      return { ok: true, result: result };
+    } catch (e) {
+      return { ok: false, error: String(e && e.message ? e.message : e) };
+    }
+  }
+
+  window.ZxtApi = {
+    callSync: callSync,
+    tools: tools.slice(),
+    toolNames: tools.map(t => t.name)
+  };
+})();

@@ -1,0 +1,340 @@
+/* 知行台自检：只测纯函数和数据结构，不改用户数据。 */
+(function () {
+  const results = [];
+  const ok = (name, cond, detail) => results.push({ name, pass: !!cond, detail: detail == null ? '' : String(detail) });
+  const eq = (name, got, want) => ok(name, JSON.stringify(got) === JSON.stringify(want), `得到 ${JSON.stringify(got)}，期望 ${JSON.stringify(want)}`);
+
+  const run = () => {
+    results.length = 0;
+    try {
+      const a = Dock.localQuick('新建任务 写实验报告 明天 2小时')[0];
+      ok('本地建任务', a && a.type === 'task', a && a.type);
+      ok('任务时长 2 小时', a && Number(a.est) === 120, a && a.est);
+      ok('任务截止是明天', a && a.due === U.addDays(U.todayISO(), 1), a && a.due);
+    } catch (e) { ok('本地建任务', false, e.message); }
+
+    try {
+      const a = Dock.localQuick('新建日程 明天 9点到10点 上课')[0];
+      ok('本地建日程', a && a.type === 'event', a && a.type);
+      ok('日程开始 09:00', a && a.start === '09:00', a && a.start);
+      ok('日程结束 10:00', a && a.end === '10:00', a && a.end);
+    } catch (e) { ok('本地建日程', false, e.message); }
+
+    try {
+      eq('中文时间 下午三点半', Dock.normTime('下午三点半'), '15:30');
+      eq('中文时间 九点一刻', Dock.normTime('九点一刻'), '09:15');
+    } catch (e) { ok('中文时间', false, e.message); }
+
+    try {
+      const r = Dock.localQuick('明天下午三点开会，周五交论文约3小时');
+      ok('一句话拆多条', Array.isArray(r) && r.length === 2, r && r.length);
+    } catch (e) { ok('一句话拆多条', false, e.message); }
+
+    try {
+      const r = Ingest._checklistParse({ kind: 'text', text: '日期,开始,结束,事项,地点\n2026-12-20,09:00,10:00,开会,A302\n2026-12-21,14:00,15:30,上课,图书馆' });
+      ok('日程表 CSV', r && r.events && r.events.length === 2, r && r.summary);
+      ok('日程表分类', r && r.events && r.events[0] && r.events[0].category === '会议', r && r.events && r.events[0] && r.events[0].category);
+      ok('日程表地点', r && r.events && r.events[0] && r.events[0].place === 'A302', r && r.events && r.events[0] && r.events[0].place);
+    } catch (e) { ok('日程表 CSV', false, e.message); }
+
+    try {
+      const r = Ingest._checklistParse({ kind: 'text', text: '任务,截止,预计分钟\n交论文,2026-12-20,180\n交报告,12月22日,90' });
+      ok('作业表 CSV', r && r.tasks && r.tasks.length === 2, r && r.summary);
+      ok('作业表时长', r && r.tasks && r.tasks[0] && r.tasks[0].est === 180, r && r.tasks && r.tasks[0] && r.tasks[0].est);
+    } catch (e) { ok('作业表 CSV', false, e.message); }
+
+    try {
+      const r = Ingest._checklistParse({ kind: 'text', text: '明天下午三点开会\n周五交论文 3小时' });
+      ok('正文短句拆事', r && r.events.length === 1 && r.tasks.length === 1, r && r.summary);
+    } catch (e) { ok('正文短句拆事', false, e.message); }
+
+    try {
+      ok('日历导入入口', typeof Ingest.pickIcs === 'function', typeof Ingest.pickIcs);
+      const d = U.addDays(U.todayISO(), 1).replace(/-/g, '');
+      const ics = `BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:selftest-1\nDTSTART:${d}T090000\nDTEND:${d}T100000\nSUMMARY:自检日历\nLOCATION:A101\nEND:VEVENT\nEND:VCALENDAR`;
+      const txt = Ingest._icsToText(ics);
+      ok('日历 ICS 本地解析', /09:00/.test(txt) && /自检日历/.test(txt), String(txt).slice(0, 60));
+    } catch (e) { ok('日历导入入口', false, e.message); }
+
+    try {
+      eq('时间换算 09:30', U.toMin('09:30'), 570);
+      eq('时间还原 570', U.toTime(570), '09:30');
+      ok('日期加一天', U.addDays('2026-12-20', 1) === '2026-12-21', U.addDays('2026-12-20', 1));
+    } catch (e) { ok('时间日期工具', false, e.message); }
+
+    try {
+      const S = DB.state;
+      ok('数据结构版本', Number(S.version) >= 4, S.version);
+      ok('日程是数组', Array.isArray(S.events), typeof S.events);
+      ok('任务是数组', Array.isArray(S.tasks), typeof S.tasks);
+      ok('事项是数组', Array.isArray(S.notes), typeof S.notes);
+      const ids = (S.events || []).map(x => x.id).filter(Boolean);
+      ok('日程 ID 唯一', new Set(ids).size === ids.length, `${ids.length} 条`);
+    } catch (e) { ok('数据结构', false, e.message); }
+
+    try {
+      ok('加密备份可用', typeof CryptoBackup !== 'undefined' && !!(window.crypto && crypto.subtle), typeof CryptoBackup);
+    } catch (e) { ok('加密备份可用', false, e.message); }
+
+    try {
+      ok('本地 API 已加载', !!window.ZxtApi && typeof ZxtApi.callSync === 'function', typeof window.ZxtApi);
+      const tools = window.ZxtApi ? ZxtApi.toolNames : [];
+      ok('MCP 工具齐全', tools.length === 15 && tools.indexOf('get_today') >= 0 && tools.indexOf('create_task') >= 0 && tools.indexOf('get_stats') >= 0 && tools.indexOf('search') >= 0, `${tools.length} 个`);
+      const r = window.ZxtApi ? ZxtApi.callSync('get_today', {}) : null;
+      ok('MCP 读今天可用', r && r.ok === true && r.result && r.result.date, r && r.result && r.result.date);
+      const st = window.ZxtApi ? ZxtApi.callSync('get_stats', { days: 7 }) : null;
+      ok('MCP 统计可用', st && st.ok === true && st.result && st.result.tasks, st && st.result && st.result.from);
+      const se = window.ZxtApi ? ZxtApi.callSync('search', { query: '作业' }) : null;
+      ok('MCP 搜索可用', se && se.ok === true && typeof se.result.total === 'number', se && se.result && se.result.total);
+      const bad = window.ZxtApi ? ZxtApi.callSync('not_a_tool', {}) : null;
+      ok('MCP 拒绝未知工具', bad && bad.ok === false, bad && bad.error);
+      ok('MCP 地址已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_URL, window.ZXT_MCP_URL || '网页版不提供');
+      ok('MCP 审计已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_AUDIT, window.ZXT_MCP_AUDIT ? '已开启' : '网页版不提供');
+      ok('MCP 只读配置已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_CONFIG, window.ZXT_MCP_CONFIG ? '已开启' : '网页版不提供');
+      ok('MCP stdio 已注入', !window.ZXT_DESKTOP || /mcp-stdio\.ps1$/i.test(window.ZXT_MCP_STDIO || ''), window.ZXT_MCP_STDIO || '网页版不提供');
+    } catch (e) { ok('本地 API', false, e.message); }
+
+    try {
+      const list = LLM.domesticPresets();
+      const bad = list.filter(p => !p.name || !p.baseUrl || !p.model);
+      ok('国内 AI 预设', list.length >= 14 && bad.length === 0, `${list.length} 个，缺字段 ${bad.length} 个`);
+    } catch (e) { ok('国内 AI 预设', false, e.message); }
+
+    try {
+      const all = LLM.PRESETS || [];
+      const bad = all.filter(p => p.pid !== 'custom' && (!p.name || !p.baseUrl || !p.model));
+      const azure = all.filter(p => p.kind === 'azure');
+      const local = all.filter(p => p.noKey);
+      ok('模型接口市场', all.length >= 34 && bad.length === 0, `${all.length} 个预设，缺字段 ${bad.length} 个`);
+      ok('接口市场入口', typeof ViewModel.openMarket === 'function' && LLM.PRESETS.length - 1 >= 34, `${LLM.PRESETS.length - 1} 个可加入`);
+      ok('Azure / 本地模型适配', azure.length >= 1 && local.length >= 3, `Azure ${azure.length} 个，免 Key ${local.length} 个`);
+    } catch (e) { ok('模型接口市场', false, e.message); }
+
+    try {
+      const hs = Plugins.PRESETS || [];
+      const h = Plugins.newHook('feishu');
+      ok('插件中心预设', hs.length >= 10 && h && h.enabled && h.events.length > 0, `${hs.length} 个连接器`);
+      ok('插件事件数据层', Array.isArray(DB.state.pluginHooks) && Array.isArray(DB.state.pluginLog), 'pluginHooks / pluginLog 已初始化');
+      ok('插件文案生成', /完成任务/.test(Plugins.messageOf('task.done', { title: '自检任务' })), Plugins.messageOf('task.done', { title: '自检任务' }));
+    } catch (e) { ok('插件中心预设', false, e.message); }
+
+    try {
+      const p = LLM.newProvider();
+      p.keys = 'key-a\nkey-b';
+      ok('多 Key 轮换配置', LLM.keyList(p).length === 2 && p.keyIdx === 0, `${LLM.keyList(p).length} 个 Key`);
+      ok('每日调用限额字段', p.dailyLimit === 0 && typeof LLM.usedToday === 'function', `dailyLimit=${p.dailyLimit}`);
+      ok('请求超时字段', p.timeout === 90, `timeout=${p.timeout}`);
+      const d = new Date();
+      const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const q = LLM.newProvider();
+      q.dayKey = k; q.dayUsed = 7;
+      ok('每日计数可持久化', LLM.usedToday(q) === 7, `读回 ${LLM.usedToday(q)} 次`);
+    } catch (e) { ok('模型路由增强', false, e.message); }
+
+    try {
+      const raw = localStorage.getItem('zhixingtai_state_v1') || '';
+      const leak = /"keys"\s*:\s*"[^"]+"/.test(raw);
+      ok('API Key 不落明文', !leak, leak ? '本地存储里还有明文 Key' : '已隔离');
+    } catch (e) { ok('API Key 不落明文', false, e.message); }
+
+    try {
+      let bad = '';
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k) || '';
+        if (/"keys"\s*:\s*"[^"]+"/.test(v)) { bad = k; break; }
+      }
+      ok('历史副本无明文 Key', !bad, bad ? bad + ' 里还有' : '全部干净');
+    } catch (e) { ok('历史副本无明文 Key', false, e.message); }
+
+    try {
+      let bad = '';
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k) || '';
+        if (/"voice"\s*:\s*\{[^}]*"(?:key|secret)"\s*:\s*"[^"]+/.test(v)) { bad = k; break; }
+      }
+      ok('语音凭证不落明文', !bad, bad ? bad + ' 里还有' : '已隔离');
+    } catch (e) { ok('语音凭证不落明文', false, e.message); }
+
+    try {
+      const orig = CanvasRenderingContext2D.prototype.fillText;
+      const texts = [];
+      CanvasRenderingContext2D.prototype.fillText = function (t, ...rest) {
+        texts.push(String(t));
+        return orig.apply(this, [t, ...rest]);
+      };
+      let c;
+      try { c = ViewCalendar.weekShareCanvas(); }
+      finally { CanvasRenderingContext2D.prototype.fillText = orig; }
+      const want = U.WD[U.weekday(ViewCalendar.weekStart())];
+      const labelOk = texts.indexOf(want) >= 0;
+      ok('周安排分享图', !!(c && c.width === 1080 && c.height >= 980 && c.height <= 1800 && labelOk),
+        c ? c.width + '×' + c.height + (labelOk ? '' : '，但周几标签不对') : '没生成');
+    } catch (e) { ok('周安排分享图', false, e.message); }
+
+    try {
+      const c = ViewCalendar.monthShareCanvas();
+      ok('月安排分享图', !!(c && c.width === 1080 && c.height >= 1000 && c.height <= 1400),
+        c ? c.width + '×' + c.height : '没生成');
+    } catch (e) { ok('月安排分享图', false, e.message); }
+
+    try {
+      const c = ViewToday.shareCanvas();
+      ok('今日安排分享图', !!(c && c.width === 1080 && c.height >= 1000 && c.height <= 1500),
+        c ? c.width + '×' + c.height : '没生成');
+    } catch (e) { ok('今日安排分享图', false, e.message); }
+
+    try {
+      const html = ViewCalendar.weekDueHtml();
+      ok('本周要交清单', typeof html === 'string' && html.indexOf('本周要交') >= 0, '生成');
+    } catch (e) { ok('本周要交清单', false, e.message); }
+
+    try {
+      const html = ViewCalendar.monthDueHtml();
+      ok('本月要交清单', typeof html === 'string' && html.indexOf('本月要交') >= 0, '生成');
+    } catch (e) { ok('本月要交清单', false, e.message); }
+
+    try {
+      const txt = ViewCalendar.monthExportText();
+      ok('本月导出', typeof txt === 'string' && txt.indexOf('月安排') >= 0 && txt.indexOf('共') >= 0, '生成');
+    } catch (e) { ok('本月导出', false, e.message); }
+
+    try {
+      const csv = ViewModel.csvText();
+      const rows = String(csv || '').split('\r\n');
+      const want = 1 + (DB.state.events || []).length + (DB.state.tasks || []).length + (DB.state.notes || []).length;
+      ok('表格导出表头', csv.indexOf('"类型","标题","日期","开始","结束","地点","课程","截止","预计分钟","状态","优先级","备注"') >= 0, '中文表头');
+      ok('表格导出行数', rows.length === want, `${rows.length} 行，期望 ${want} 行`);
+      ok('表格防公式注入', ViewModel.csvCell('=1+1') === '"\'=1+1"', ViewModel.csvCell('=1+1'));
+    } catch (e) { ok('表格导出', false, e.message); }
+
+    try {
+      const html = ViewSettings.render();
+      const looks = (html.match(/data-act="set\.look"/g) || []).length;
+      const toggles = html.indexOf('data-key="motionOn"') >= 0 && html.indexOf('data-key="textureOn"') >= 0;
+      ok('外观工作室入口', looks === 4 && toggles, `${looks} 套风格`);
+    } catch (e) { ok('外观工作室入口', false, e.message); }
+
+    try {
+      ok('问 AI 面板', typeof AIChat !== 'undefined' && typeof AIChat.open === 'function' && typeof AIChat.send === 'function', '可用');
+      AIChat.open();
+      const ap = document.querySelector('.ai-panel');
+      const canAttach = !!(ap && ap.querySelector('[data-ai-attach]') && ap.querySelector('#aiFile'));
+      ok('文件丢进对话', canAttach, canAttach ? '可拖拽或点 📎' : '缺附件入口');
+      const recapBtn = ap ? ap.querySelector('[data-ai-recap]') : null;
+      ok('复盘这周入口', !!recapBtn && recapBtn.textContent.includes('复盘这周'), recapBtn ? '本地统计，不耗模型' : '缺复盘按钮');
+      let mm = null;
+      try {
+        AIChat.open();
+        mm = U.modal({ title: '层级检查', body: '<p>检查用</p>' });
+        const mz = Number(getComputedStyle(document.querySelector('.modal-mask')).zIndex) || 0;
+        const az = Number(getComputedStyle(ap || document.querySelector('.ai-panel')).zIndex) || 0;
+        ok('弹窗盖得住 AI 面板', mz > az, `弹窗 ${mz} / 面板 ${az}`);
+      } finally {
+        try { if (mm) mm.close(); } catch (_) { }
+        AIChat.close();
+      }
+      let sch = null;
+      try { sch = AIChat.scheduleOf ? AIChat.scheduleOf('明天 9:00-10:30 在图书馆写论文') : null; } catch (_) { sch = null; }
+      const schOk = !!sch && sch.start === '09:00' && sch.end === '10:30' && sch.place === '图书馆' && sch.title === '写论文' && /^\d{4}-\d{2}-\d{2}$/.test(sch.date || '');
+      ok('存成日程识别', schOk, sch ? `${sch.date} ${sch.start}-${sch.end} ${sch.title} @${sch.place}` : '没认出来');
+      let none = null;
+      try { none = AIChat.scheduleOf ? AIChat.scheduleOf('下午 3 点上课') : null; } catch (_) { none = null; }
+      ok('半句不误认日程', none === null, none ? '误认成 ' + none.start + '-' + none.end : '正确跳过');
+      let many = [];
+      try { many = AIChat.scheduleListOf ? AIChat.scheduleListOf('明天 9:00-10:30 在图书馆写论文，下午 2 点到 4 点在 3 教做数据结构。') : []; } catch (_) { many = []; }
+      const manyOk = many.length === 2 && many[0].start === '09:00' && many[1].start === '14:00' && many[1].place === '3教';
+      ok('多段日程识别', manyOk, many.length + ' 段' + (many[1] ? '，第二段 ' + many[1].start + '-' + many[1].end : ''));
+      const eh = AIChat.estMinutes ? AIChat.estMinutes('预计一个半小时写论文') : 0;
+      ok('AI 时长 一个半小时', eh === 90, eh);
+      const em = AIChat.estMinutes ? AIChat.estMinutes('大概四十五分钟能做完') : 0;
+      ok('AI 时长 四十五分钟', em === 45, em);
+      const e2 = AIChat.estMinutes ? AIChat.estMinutes('需要两小时') : 0;
+      ok('AI 时长 两小时', e2 === 120, e2);
+      const eh2 = AIChat.estMinutes ? AIChat.estMinutes('半小时就够') : 0;
+      ok('AI 时长 半小时', eh2 === 30, eh2);
+      const e3 = AIChat.estMinutes ? AIChat.estMinutes('大概三个钟头') : 0;
+      ok('AI 时长 三个钟头', e3 === 180, e3);
+    } catch (e) { ok('问 AI 面板', false, e.message); }
+
+    try {
+      ok('自动化模块已加载', typeof Automation !== 'undefined' && typeof Automation.fire === 'function', typeof Automation);
+      const r = Automation.blankRule();
+      ok('自动化默认规则', r && r.actions && r.actions.length === 1, r && r.summary ? r.summary : '');
+      ok('自动化规则摘要', /完成任务/.test(Automation.summary(r)), Automation.summary(r));
+      const S = DB.state;
+      ok('自动化数据结构', Array.isArray(S.automations) && Array.isArray(S.automationLog) && !!S.autoMarks, Array.isArray(S.automations));
+    } catch (e) { ok('自动化模块已加载', false, e.message); }
+
+    try {
+      ok('命令面板已加载', typeof Palette !== 'undefined' && typeof Palette.open === 'function', typeof Palette);
+    } catch (e) { ok('命令面板已加载', false, e.message); }
+
+    try {
+      ok('CalDAV 模块已加载', typeof CalDAV !== 'undefined' && typeof CalDAV.sync === 'function', typeof CalDAV);
+      const d = U.addDays(U.todayISO(), 2).replace(/-/g, '');
+      const one = CalDAV._parseICS(`BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:selftest-caldav\nDTSTART:${d}T140000\nDTEND:${d}T153000\nSUMMARY:同步自检\nLOCATION:图书馆\nLAST-MODIFIED:${d}T010000Z\nEND:VEVENT\nEND:VCALENDAR`);
+      ok('CalDAV 解析 ICS', one && one.uid === 'selftest-caldav' && one.start === '14:00' && one.end === '15:30', one && one.title);
+      const back = CalDAV._buildICS({ id: 'ev_selftest', uid: 'selftest-caldav', title: '同步自检', date: U.todayISO(), start: '14:00', end: '15:30' });
+      ok('CalDAV 生成 ICS', /BEGIN:VEVENT/.test(back) && /UID:selftest-caldav/.test(back), back.split('\r\n')[0]);
+      const c = CalDAV.cfg();
+      ok('CalDAV 配置结构', !!c && typeof c.map === 'object' && Array.isArray(c.log), typeof c.map);
+    } catch (e) { ok('CalDAV 模块已加载', false, e.message); }
+
+    try {
+      ok('跨设备同步模块已加载', typeof CloudSync !== 'undefined' && typeof CloudSync.sync === 'function', typeof CloudSync);
+      const c = CloudSync.cfg();
+      ok('跨设备同步配置结构', !!c && typeof c.url === 'string' && typeof c.folder === 'string' && typeof c.autoMin === 'number' && typeof c.deviceId === 'string', c && c.folder);
+      ok('跨设备统计可用', typeof CloudSync.stats === 'function' && Number.isFinite(CloudSync.stats().total), typeof CloudSync.stats);
+      ok('跨设备测试与历史', typeof CloudSync.test === 'function' && Array.isArray(c.history) && typeof c.lastLevel === 'string', c.history.length);
+      const merged = CloudSync._merge(
+        { tasks: [{ id: 't1', title: '旧标题', updatedAt: 100 }], notes: [{ id: 'n1', text: '只在本地', created: 1 }], caldavDeleted: [{ uid: 'a', at: 1 }] },
+        { tasks: [{ id: 't1', title: '新标题', updatedAt: 200 }, { id: 't2', title: '只在云端', updatedAt: 150 }], notes: [], caldavDeleted: [{ uid: 'a', at: 3 }, { uid: 'b', at: 2 }] }
+      );
+      const t1 = merged.tasks.find(x => x.id === 't1');
+      ok('跨设备合取较新记录', t1 && t1.title === '新标题' && merged.tasks.some(x => x.id === 't2') && merged.notes.some(x => x.id === 'n1'), t1 && t1.title);
+      const tomb = merged.caldavDeleted.find(x => x.uid === 'a');
+      ok('跨设备删除墓碑取最新', tomb && tomb.at === 3 && merged.caldavDeleted.some(x => x.uid === 'b'), tomb && tomb.at);
+    } catch (e) { ok('跨设备同步模块已加载', false, e.message); }
+
+    try {
+      const html = ViewSettings.render();
+      ok('设置页数据保护面板', html.indexOf('data-guard') >= 0 && html.indexOf('本机存储') >= 0 && html.indexOf('历史快照') >= 0, '本机存储 / 快照 / 备份');
+      ok('设置页工作时段', html.indexOf('workStart') >= 0 && html.indexOf('work-day') >= 0 && html.indexOf('每天专注目标') >= 0, '工作时段 / 工作日 / 专注目标');
+    } catch (e) { ok('设置页数据保护面板', false, e.message); }
+
+    try {
+      const tl = ViewStats.timeCard(U.todayISO());
+      ok('时间台账面板', tl.indexOf('时间台账') >= 0 && tl.indexOf('data-act="time.add"') >= 0 && tl.indexOf('tl-stats') >= 0, '台账 / 补记 / 汇总');
+      ok('工作时段判断', typeof inWorkHours === 'function' && inWorkHours({ workHoursOn: false }) === true, typeof inWorkHours);
+      const overnight = { workHoursOn: true, workStart: '22:00', workEnd: '02:00', workDays: [5] };
+      ok('跨午夜工作时段', inWorkHours(overnight, new Date(2026, 11, 19, 1, 0)) === true && inWorkHours(overnight, new Date(2026, 11, 20, 1, 0)) === false, '周六 01:00 算周五夜班，周日 01:00 不算');
+    } catch (e) { ok('时间台账面板', false, e.message); }
+
+    const fail = results.filter(x => !x.pass).length;
+    return { pass: results.length - fail, fail, results };
+  };
+
+  const open = () => {
+    const r = run();
+    const rows = r.results.map(x => `<div class="self-row ${x.pass ? 'ok' : 'bad'}">
+      <span class="self-mark">${x.pass ? '✓' : '×'}</span>
+      <b>${U.esc(x.name)}</b>
+      <span>${x.pass ? '通过' : U.esc(x.detail || '没通过')}</span>
+    </div>`).join('');
+    U.modal({
+      title: r.fail ? `自检 ${r.pass} 项通过，${r.fail} 项没通过` : `自检全部通过（${r.pass} 项）`,
+      wide: true,
+      body: `<p class="muted" style="font-size:12.5px;line-height:1.8;margin-bottom:10px">只测本地解析、时间换算和数据结构，不改动你的日程与任务。没通过时把这一屏截图发出来即可。</p>
+        <div class="self-list">${rows}</div>`,
+      footer: `<button class="btn" data-self-again>再跑一次</button><button class="btn btn-primary" data-modal-close>关掉</button>`,
+      onMount: (mask, close) => {
+        const b = mask.querySelector('[data-self-again]');
+        if (b) b.onclick = () => { close(); setTimeout(open, 30); };
+      }
+    });
+  };
+
+  window.SelfTest = { run, open };
+})();
