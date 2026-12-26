@@ -139,6 +139,7 @@ const ViewStudy = {
           ${t.start && t.start > U.todayISO() && t.status !== 'done' ? `<span class="tag" title="还没到开始日，不会排进日历">⏳ ${U.fmtShort(t.start)} 起</span>` : ''}
           ${blocked ? `<span class="tag warn" data-act="task.edit" data-id="${pre.id}" title="点一下打开前置任务">🔗 等「${U.esc(pre.title)}」</span>` : ''}
           ${t.desc ? `<span class="tag" data-act="task.desc" data-id="${t.id}" title="点开看老师的具体要求">📄 要求</span>` : ''}
+          ${(t.links || []).length ? `<span class="tag" data-act="task.links" data-id="${t.id}" title="点开相关链接">🔗 ${t.links.length} 个链接</span>` : ''}
           ${t.reviewLevel ? `<span class="tag ok" title="间隔回顾第 ${t.reviewLevel} 轮：完成后自动排下一轮">🔁 回顾 ${t.reviewLevel}</span>` : ''}
           <span class="tag ${p[1]} prio-chip" data-act="task.prio" data-id="${t.id}" title="点一下换优先级：高 → 中 → 低">${p[0]}优先</span>
           <span>预计 ${U.fmtDur(t.est)}</span>
@@ -221,7 +222,7 @@ const ViewStudy = {
             <option value="1"${this._pri === '1' ? ' selected' : ''}>中优先</option>
             <option value="2"${this._pri === '2' ? ' selected' : ''}>低优先</option>
           </select>
-          <button class="btn ${this._layout === 'board' ? 'btn-primary' : ''}" data-act="task.layout" title="${this._layout === 'board' ? '切回清单视图' : '按待做 / 进行中 / 已完成分栏，可拖卡片改状态'}">${this._layout === 'board' ? '☰ 清单' : '▦ 看板'}</button>
+          <button class="btn ${this._layout !== 'list' ? 'btn-primary' : ''}" data-act="task.layout" title="${this._layout === 'list' ? '切到看板：按待做 / 进行中 / 已完成分栏' : this._layout === 'board' ? '切到四象限：按重要 × 紧急自动分格' : '切回清单视图'}">${this._layout === 'list' ? '▦ 看板' : this._layout === 'board' ? '⊞ 四象限' : '☰ 清单'}</button>
           <button class="btn" data-act="task.sortMode" title="按截止 / 剩余时长 / 优先级 / 紧急度切换排序">排序：${({ short: '时长短→长', long: '时长长→短', pri: '优先级', urgent: '紧急度' })[this._sort] || '截止优先'}</button>
           <div class="tb-more-menu" role="group" aria-label="更多任务操作">
             <button class="btn ${this._manual ? 'btn-primary' : ''}" data-act="task.manual" title="手动排序：直接拖卡片调整先后">${this._manual ? '手动排序中' : '手动排序'}</button>
@@ -274,7 +275,7 @@ const ViewStudy = {
             <button class="btn btn-sm" data-act="task.bulkClear">清空选择</button>
           </div>
         </div>` : ''}
-        ${this._layout === 'board' ? this.boardHtml(pri, iso) : (list.length ? `<div class="grid" style="gap:11px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));align-items:start">${cards}</div>
+        ${this._layout === 'board' ? this.boardHtml(pri, iso) : this._layout === 'matrix' ? this.matrixHtml(list, iso) : (list.length ? `<div class="grid" style="gap:11px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));align-items:start">${cards}</div>
           ${list.length > shown.length ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn" data-act="task.more">继续显示（还有 ${list.length - shown.length} 条）</button></div>` : ''}`
           : `<div class="empty"><b>没有任务</b>把作业、论文、要交的东西拆成 25–60 分钟的小块，系统才好帮你排期</div>`)}
       </div>
@@ -288,6 +289,35 @@ const ViewStudy = {
         </div>
       </div>
     </div>`;
+  },
+
+  /* 四象限：按「重要（优先级高）× 紧急（逾期或 2 天内）」自动落位。
+     只看没做完的；每格最多列 30 条，点一条直接改。 */
+  matrixHtml(list, iso) {
+    const buckets = { iu: [], in: [], nu: [], nn: [] };
+    const isUrgent = t => !!t.due && U.diffDays(t.due, iso) <= 2;
+    list.filter(t => t.status !== 'done').forEach(t => {
+      const imp = Number(t.priority ?? 1) === 0;
+      const urg = isUrgent(t);
+      (imp ? (urg ? buckets.iu : buckets.in) : (urg ? buckets.nu : buckets.nn)).push(t);
+    });
+    const cell = (key, title, sub, cls) => `<div class="quad ${cls}">
+        <div class="quad-h"><b>${title}</b><span>${sub}</span><em>${buckets[key].length}</em></div>
+        <div class="quad-b">${buckets[key].slice(0, 30).map(t => {
+      const dd = t.due ? U.diffDays(t.due, iso) : null;
+      return `<button type="button" class="quad-i" data-act="task.edit" data-id="${t.id}" title="${U.esc(t.title)}">
+            <span class="quad-t">${U.esc(t.title)}</span>
+            ${dd === null ? '' : `<span class="quad-d ${dd < 0 ? 'od' : ''}">${dd < 0 ? '逾期 ' + (-dd) + ' 天' : U.fmtShort(t.due)}</span>`}
+          </button>`;
+    }).join('') || '<div class="small muted" style="padding:6px 2px">空的</div>'}</div>
+      </div>`;
+    return `<div class="quad-grid">
+      ${cell('iu', '重要 · 紧急', '马上做', 'q1')}
+      ${cell('in', '重要 · 不紧急', '排进日程', 'q2')}
+      ${cell('nu', '紧急 · 不重要', '能推就推', 'q3')}
+      ${cell('nn', '不紧急 · 不重要', '有空再看', 'q4')}
+    </div>
+    <div class="small muted" style="margin-top:8px">判定规则：「重要」= 优先级高，「紧急」= 已逾期或 2 天内到期。改优先级或截止日，卡片会自动挪格。</div>`;
   },
 
   /* 看板：把「待做 / 进行中 / 已完成」摊开，拖一张卡就改状态。
@@ -529,6 +559,9 @@ const ViewStudy = {
             <option value="1440" ${remind === 1440 ? 'selected' : ''}>提前 1 天</option>
           </select>
           <em class="small muted" style="display:block;margin-top:4px;font-style:normal">要先把「截止时间」填上才会响；到点弹窗 + 提示音，和日程提醒分开算。</em></label>
+        <label class="field"><span>相关链接（可选）</span>
+          <textarea id="tLinks" rows="2" placeholder="一行一个网址，例如课程平台、资料下载、群公告">${U.esc(t && t.links && t.links.length ? t.links.join('\n') : '')}</textarea>
+          <em class="small muted" style="display:block;margin-top:4px;font-style:normal">只存网址，不占空间；卡片上显示成 🔗，点一下用浏览器打开。最多 6 条。</em></label>
         <label class="field"><span>最早开始（可选）</span>
           <input type="date" id="tStart" value="${U.esc(t && t.start ? t.start : (pre && pre.start ? pre.start : ''))}">
           <em class="small muted" style="display:block;margin-top:4px;font-style:normal">没到这一天，自动排期不会把它排进日历。比如下周才发资料的作业，可以先填下周一开始。</em></label>
@@ -655,6 +688,7 @@ const ViewStudy = {
             repeatUntil: U.$('#tRepeat', el).value ? (U.$('#tRepeatUntil', el).value || '') : '',
             remindAt: (U.$('#tRemind', el).value || '').replace('T', ' '),
             desc: String(U.$('#tDesc', el).value || '').trim().slice(0, 2000),
+            links: U.$('#tLinks', el).value.split('\n').map(s => s.trim()).filter(s => /^https?:\/\//i.test(s)).slice(0, 6),
             steps
           };
           if (t) DB.updateTask(t.id, data); else DB.addTask(data);
@@ -667,8 +701,12 @@ const ViewStudy = {
 
   actions: {
     'task.layout': () => {
-      ViewStudy._layout = ViewStudy._layout === 'board' ? 'list' : 'board';
+      const order = ['list', 'board', 'matrix'];
+      const i = order.indexOf(ViewStudy._layout);
+      ViewStudy._layout = order[(i + 1) % order.length];
       App.render();
+      const nm = { list: '清单', board: '看板', matrix: '四象限' }[ViewStudy._layout];
+      if (nm) U.toast('换成「' + nm + '」视图', 'ok');
     },
     'task.new': () => ViewStudy.openForm(null),
     'task.paste': () => {
@@ -990,6 +1028,16 @@ const ViewStudy = {
     U.toast(`已把 ${ViewStudy._sel.length} 个任务的优先级改成「${['高', '中', '低'][pri]}」`, 'ok');
   },
   'task.edit': (el) => ViewStudy.openForm(el.dataset.id),
+    'task.links': (el) => {
+      const t = DB.state.tasks.find(x => x.id === el.dataset.id);
+      if (!t || !(t.links || []).length) return;
+      if (t.links.length === 1) { window.open(t.links[0], '_blank', 'noopener'); return; }
+      U.modal({
+        title: '相关链接（' + t.links.length + '）',
+        body: `<div style="display:flex;flex-direction:column;gap:10px">${t.links.map(u => `<a href="${U.esc(u)}" target="_blank" rel="noopener" style="word-break:break-all">${U.esc(u)}</a>`).join('')}</div>`,
+        footer: '<button class="btn" data-modal-close>关闭</button>'
+      });
+    },
     'task.desc': (el) => {
       const t = DB.state.tasks.find(x => x.id === el.dataset.id);
       if (!t) return;

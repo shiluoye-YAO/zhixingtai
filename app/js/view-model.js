@@ -38,17 +38,17 @@ const csvCell = (v) => {
   return '"' + s.replace(/"/g, '""') + '"';
 };
 const csvText = () => {
-  const rows = [['类型', '标题', '日期', '开始', '结束', '地点', '课程', '截止', '预计分钟', '状态', '优先级', '备注']];
+  const rows = [['类型', '标题', '日期', '开始', '结束', '地点', '课程', '截止', '预计分钟', '状态', '优先级', '备注', '相关链接']];
   const pri = { 0: '高', 1: '中', 2: '低' };
   const st = { todo: '待办', doing: '进行中', done: '已完成' };
   for (const ev of (DB.state.events || [])) {
-    rows.push(['日程', ev.title, ev.date, ev.start || '', ev.end || '', ev.place || '', ev.type || '', '', '', '', '', ev.note || '']);
+    rows.push(['日程', ev.title, ev.date, ev.start || '', ev.end || '', ev.place || '', ev.type || '', '', '', '', '', ev.note || '', '']);
   }
   for (const t of (DB.state.tasks || [])) {
-    rows.push(['任务', t.title, '', '', '', '', t.course || '', t.due || '', t.est || '', st[t.status] || '待办', pri[t.priority] == null ? '中' : pri[t.priority], (t.steps || []).map(x => x.t).filter(Boolean).join('；')]);
+    rows.push(['任务', t.title, '', '', '', '', t.course || '', t.due || '', t.est || '', st[t.status] || '待办', pri[t.priority] == null ? '中' : pri[t.priority], (t.steps || []).map(x => x.t).filter(Boolean).join('；'), (t.links || []).join(' | ')]);
   }
   for (const n of (DB.state.notes || [])) {
-    rows.push(['事项', n.title, n.date || '', '', '', '', n.course || '', '', '', n.done ? '已完成' : '未完成', '', n.note || '']);
+    rows.push(['事项', n.title, n.date || '', '', '', '', n.course || '', '', '', n.done ? '已完成' : '未完成', '', n.note || '', '']);
   }
   return '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
 };

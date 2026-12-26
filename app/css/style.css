@@ -3614,3 +3614,21 @@ input:focus,textarea:focus,select:focus{border-color:color-mix(in srgb,var(--acc
 .dg-item:hover,.sync-hero:hover{box-shadow:0 12px 28px -22px rgba(20,24,60,.35)}
 @media (max-width:900px){.view{padding-left:22px;padding-right:22px}.topbar{padding-left:22px;padding-right:22px}}
 @media (prefers-reduced-motion:reduce){.nav-item:hover{transform:none}}
+
+/* ============ 任务页：四象限 ============ */
+.quad-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.quad{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 13px;min-height:170px}
+.quad.q1{border-left:3px solid #e5484d}
+.quad.q2{border-left:3px solid #3d9be9}
+.quad.q3{border-left:3px solid #e0a13a}
+.quad.q4{border-left:3px solid #8b8b93}
+.quad-h{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.quad-h b{font-size:14px}
+.quad-h span{font-size:12px;opacity:.6}
+.quad-h em{margin-left:auto;font-style:normal;font-size:12px;opacity:.7}
+.quad-i{display:flex;gap:8px;align-items:baseline;width:100%;text-align:left;background:transparent;border:0;padding:6px 5px;border-radius:8px;cursor:pointer;color:inherit;font:inherit}
+.quad-i:hover{background:color-mix(in srgb,var(--card) 80%,var(--panel-2))}
+.quad-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quad-d{font-size:12px;opacity:.65;white-space:nowrap}
+.quad-d.od{color:#e5484d;opacity:1}
+@media (max-width:760px){.quad-grid{grid-template-columns:1fr}}
