@@ -4,11 +4,15 @@
 const Health = (() => {
   const day = (a, b) => Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000);
   const norm = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+  // 真实用时：优先用 spent（分钟），没有就按番茄个数 × 单个番茄时长换算
+  const pomoMin = state => Number(state && state.settings && state.settings.focusMin) || 25;
+  const spentMin = (t, pm) => Number(t.spent) > 0 ? Number(t.spent) : Number(t.pomodoro || 0) * pm;
 
   function report(state, iso) {
     const tasks = ((state && state.tasks) || []).slice();
     const items = [];
     const open = tasks.filter(t => t.status !== 'done');
+    const pm = pomoMin(state);
 
     /* 1. 逾期堆着 */
     const overdue = open.filter(t => t.due && day(t.due, iso) < 0)
@@ -33,9 +37,9 @@ const Health = (() => {
     }
 
     /* 3. 估时偏乐观：已完成任务的真实用时 / 预计用时 */
-    const done = tasks.filter(t => t.status === 'done' && Number(t.spent) > 0 && Number(t.est) > 0);
+    const done = tasks.filter(t => t.status === 'done' && spentMin(t, pm) > 0 && Number(t.est) > 0);
     if (done.length >= 3) {
-      const ratio = done.reduce((a, t) => a + Number(t.spent) / Number(t.est), 0) / done.length;
+      const ratio = done.reduce((a, t) => a + spentMin(t, pm) / Number(t.est), 0) / done.length;
       if (ratio >= 1.3) {
         items.push({
           level: 'warn',
@@ -82,7 +86,7 @@ const Health = (() => {
     }
 
     /* 6. 标着进行中但没有专注记录 */
-    const fakeDoing = open.filter(t => t.status === 'doing' && !(Number(t.spent) > 0));
+    const fakeDoing = open.filter(t => t.status === 'doing' && spentMin(t, pm) <= 0);
     if (fakeDoing.length >= 2) {
       items.push({
         level: 'info',

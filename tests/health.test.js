@@ -55,4 +55,19 @@ const clean = Health.report({ tasks: [
 ] }, iso);
 assert.strictEqual(clean.items.length, 0, '干净数据不应有任何提示');
 
-console.log('数据体检测试全部通过（12 项断言）');
+/* 真机上真实数据没有 spent 字段，只有番茄个数：应按 focusMin 换算 */
+const pmState = {
+  settings: { focusMin: 25 },
+  tasks: [
+    { id: 'p1', title: '做完A', course: 'X', status: 'done', est: 60, pomodoro: 4 },
+    { id: 'p2', title: '做完B', course: 'X', status: 'done', est: 60, pomodoro: 4 },
+    { id: 'p3', title: '做完C', course: 'X', status: 'done', est: 60, pomodoro: 4 },
+    { id: 'p4', title: '在做的', course: 'X', status: 'doing', est: 60, pomodoro: 1 }
+  ]
+};
+const pr = Health.report(pmState, iso);
+const pText = pr.items.map(i => i.text).join('\n');
+assert.ok(/1\.7 倍/.test(pText), '番茄 4 个 × 25 分 / 预计 60 分 ≈ 1.7 倍，应报偏乐观');
+assert.ok(!/没有专注记录/.test(pText), '有番茄记录的任务不该被当成假进行中');
+
+console.log('数据体检测试全部通过（14 项断言）');
