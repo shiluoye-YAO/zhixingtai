@@ -1,6 +1,6 @@
 # 知行台（Zhixingtai）
 
-一个跑在自己电脑上的学习工作台：任务、日程、专注、记账、习惯、倒数日装在同一个窗口里，数据只存本机 `state.json`，不注册、不上传、断网也能用。当前网页层版本 **v5.78**。
+一个跑在自己电脑上的学习工作台：任务、日程、专注、记账、习惯、倒数日装在同一个窗口里，数据只存本机 `state.json`，不注册、不上传、断网也能用。当前网页层版本 **v5.79**。
 
 ## 它解决什么问题
 
@@ -39,7 +39,7 @@ app/            网页层，直接就是安装目录里被加载的那份
 tools/          发版脚本：bump-version.ps1 / publish.ps1 / rollback.ps1
 tests/          Node 单测：紧急度、四象限、清单体检
 使用说明-桌面版.md   面向使用者的完整说明
-更新日志-历史.md     从 v1.50 到 v5.78 的逐版记录
+更新日志-历史.md     从 v1.50 到 v5.79 的逐版记录
 ```
 
 ## 怎么跑
@@ -48,7 +48,7 @@ tests/          Node 单测：紧急度、四象限、清单体检
 
 ```powershell
 # 1. 升版本号（改 index.html 里 44 处 ?v=缓存标记）
-powershell -File tools\bump-version.ps1 -Version 5.78
+powershell -File tools\bump-version.ps1 -Version 5.79
 
 # 2. 备份安装版并覆盖，校验文件数，失败自动回滚
 powershell -File tools\publish.ps1

@@ -563,10 +563,11 @@ const ViewStudy = {
         <label class="field"><span>相关链接（可选）</span>
           <textarea id="tLinks" rows="2" placeholder="一行一个网址，例如课程平台、资料下载、群公告">${U.esc(t && t.links && t.links.length ? t.links.join('\n') : '')}</textarea>
           <em class="small muted" style="display:block;margin-top:4px;font-style:normal">只存网址，不占空间；卡片上显示成 🔗，点一下用浏览器打开。最多 6 条。</em></label>
-        <label class="field"><span>附件（可选）</span>
+        <label class="field" id="tFilesField"><span>附件（可选）</span>
           <input type="file" id="tFiles" multiple>
+          <div id="tFilesSum" class="t-files-sum" role="status" aria-live="polite"></div>
           <div id="tFilesList" class="t-files"></div>
-          <em class="small muted" style="display:block;margin-top:4px;font-style:normal">课件、实验数据、老师发的模板都能挂上来，单个不超过 20 MB。文件存在本机浏览器存储里，不上传、也不进导出的备份 json；换电脑前请自己把原文件拷走。</em></label>
+          <em class="small muted" style="display:block;margin-top:4px;font-style:normal">课件、实验数据、老师发的模板都能挂上来，单个不超过 20 MB；也可以直接把文件拖到这张弹窗里。文件存在本机浏览器存储里，不上传、也不进导出的备份 json；换电脑前请自己把原文件拷走。</em></label>
         <label class="field"><span>最早开始（可选）</span>
           <input type="date" id="tStart" value="${U.esc(t && t.start ? t.start : (pre && pre.start ? pre.start : ''))}">
           <em class="small muted" style="display:block;margin-top:4px;font-style:normal">没到这一天，自动排期不会把它排进日历。比如下周才发资料的作业，可以先填下周一开始。</em></label>
@@ -624,29 +625,68 @@ const ViewStudy = {
         };
         if (U.$('#tCourse', el)) U.$('#tCourse', el).addEventListener('input', refreshEst);
         refreshEst();
-        /* 附件：已有的先渲染成可删的标签；新选的文件等点「保存」才真正落库 */
+        /* 附件：已有的先渲染成可删的标签；新选/新拖的文件等点「保存」才真正落库 */
         let keptMeta = (t && Array.isArray(t.attachments)) ? t.attachments.slice() : [];
+        let pickedFiles = [];
         const filesList = U.$('#tFilesList', el);
+        const filesSum = U.$('#tFilesSum', el);
+        const filesField = U.$('#tFilesField', el);
         const fileInput = U.$('#tFiles', el);
         const renderAttached = () => {
           if (!filesList) return;
-          filesList.innerHTML = keptMeta.length
-            ? keptMeta.map(a => `<span class="t-file" title="${U.esc(a.name || '')}">${Attach.icon(a.name)} <b>${U.esc(a.name || '未命名')}</b> <em>${Attach.human(a.size)}</em><button type="button" class="icon-btn" data-file-del="${U.esc(a.id)}" title="移除这个附件" aria-label="移除这个附件">✕</button></span>`).join('')
-            : '';
+          const chips = keptMeta.map(a => `<span class="t-file" title="${U.esc(a.name || '')}">${Attach.icon(a.name)} <b>${U.esc(a.name || '未命名')}</b> <em>${Attach.human(a.size)}</em><button type="button" class="icon-btn" data-file-del="${U.esc(a.id)}" title="移除这个附件" aria-label="移除这个附件">✕</button></span>`);
+          pickedFiles.forEach((f, i) => {
+            chips.push(`<span class="t-file pending" title="${U.esc(f.name)}（还没保存）">${Attach.icon(f.name)} <b>${U.esc(f.name)}</b> <em>${Attach.human(f.size)}</em><button type="button" class="icon-btn" data-file-drop="${i}" title="不挂这个文件了" aria-label="不挂这个文件了">✕</button></span>`);
+          });
+          filesList.innerHTML = chips.join('');
           filesList.querySelectorAll('[data-file-del]').forEach(b => {
             b.onclick = () => { keptMeta = keptMeta.filter(x => x.id !== b.dataset.fileDel); renderAttached(); };
           });
+          filesList.querySelectorAll('[data-file-drop]').forEach(b => {
+            b.onclick = () => { pickedFiles.splice(Number(b.dataset.fileDrop), 1); renderAttached(); };
+          });
+          if (filesSum) {
+            const n = keptMeta.length + pickedFiles.length;
+            filesSum.textContent = n
+              ? `共 ${n} 个 · ${Attach.human(Attach.sumSize(keptMeta) + Attach.sumSize(pickedFiles))}${pickedFiles.length ? '，新选的还没保存' : ''}`
+              : '还没挂文件';
+          }
+        };
+        const addPicked = (list) => {
+          const incoming = Array.from(list || []);
+          if (!incoming.length) return;
+          const big = incoming.filter(f => Number(f.size) > Attach.MAX_FILE);
+          if (big.length) U.toast(`「${big[0].name}」超过 ${Attach.human(Attach.MAX_FILE)}，存不进来`, 'err', 5000);
+          const before = pickedFiles.length;
+          pickedFiles = Attach.merge(pickedFiles.filter(f => Number(f.size) <= Attach.MAX_FILE), incoming.filter(f => Number(f.size) <= Attach.MAX_FILE));
+          renderAttached();
+          const added = pickedFiles.length - before;
+          if (added > 0) U.toast(`加进来 ${added} 个文件，点「保存」才会真正存进来`, 'ok');
+          else if (!big.length) U.toast('这些文件已经加过了', 'ok');
         };
         renderAttached();
         if (fileInput) {
           fileInput.onchange = () => {
-            const picked = Array.from(fileInput.files || []);
-            if (!picked.length) return;
-            const big = picked.filter(f => Number(f.size) > Attach.MAX_FILE);
-            if (big.length) U.toast(`「${big[0].name}」超过 ${Attach.human(Attach.MAX_FILE)}，存不进来`, 'err', 5000);
-            const good = picked.length - big.length;
-            if (good) U.toast(`选好 ${good} 个文件，点「保存」才会真正存进来`, 'ok');
+            addPicked(fileInput.files);
+            try { fileInput.value = ''; } catch (_) { }
           };
+        }
+        /* 直接拖文件到弹窗里也能加（省掉系统对话框） */
+        if (filesField) {
+          const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+          ['dragenter', 'dragover'].forEach(ev => filesField.addEventListener(ev, e => {
+            stop(e); filesField.classList.add('drop-on');
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+          }));
+          ['dragleave', 'dragend'].forEach(ev => filesField.addEventListener(ev, e => {
+            stop(e); filesField.classList.remove('drop-on');
+          }));
+          filesField.addEventListener('drop', e => {
+            stop(e); filesField.classList.remove('drop-on');
+            const dt = e.dataTransfer;
+            if (dt && dt.files && dt.files.length) addPicked(dt.files);
+            else U.toast('拖进来的是文字，不是文件', 'warn');
+          });
         }
         el.querySelectorAll('[data-tpl]').forEach(b => {
           b.onclick = () => {
@@ -704,7 +744,7 @@ const ViewStudy = {
           });
           /* 先把新附件真正存进本机存储，存失败了就不动任务，免得出现「有 meta 没文件」 */
           let attached = keptMeta.slice();
-          const picked = fileInput ? Array.from(fileInput.files || []) : [];
+          const picked = pickedFiles.slice();
           if (picked.length) {
             try {
               const st = await Attach.stats();
@@ -1100,7 +1140,7 @@ const ViewStudy = {
       U.modal({
         title: '附件（' + t.attachments.length + '）',
         wide: true,
-        body: `<div class="small muted" style="margin:-4px 0 10px">${U.esc(t.title)}</div>
+        body: `<div class="small muted" style="margin:-4px 0 10px">${U.esc(t.title)} · 共 ${t.attachments.length} 个 · ${Attach.human(Attach.sumSize(t.attachments))}</div>
           <div class="t-file-list">${rows}</div>
           <p class="small muted" style="margin-top:10px;line-height:1.7">文件存在这台电脑的浏览器存储里，换电脑不会跟着走；要带走就点「下载」存到本地。</p>`,
         footer: '<button class="btn" data-modal-close>关闭</button>',

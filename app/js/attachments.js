@@ -40,6 +40,24 @@ const Attach = (() => {
     return { ok: true, msg: '' };
   };
 
+  /* 同一个文件拖两次、点两次，按「名字 + 大小 + 修改时间」认成一份 */
+  const keyOf = (f) => [String((f && f.name) || ''), Number((f && f.size) || 0), Number((f && f.lastModified) || 0)].join('|');
+
+  const sumSize = (list) => (list || []).reduce((a, x) => a + (Number(x && x.size) || 0), 0);
+
+  const merge = (list, incoming) => {
+    const out = (list || []).slice();
+    const seen = new Set(out.map(keyOf));
+    (incoming || []).forEach(f => {
+      if (!f) return;
+      const k = keyOf(f);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(f);
+    });
+    return out;
+  };
+
   const supported = () => typeof indexedDB !== 'undefined';
 
   let dbp = null;
@@ -145,5 +163,5 @@ const Attach = (() => {
     return { n, bytes };
   };
 
-  return { put, get, del, all, stats, open, download, sweep, checkFile, human, icon, ext, supported, MAX_FILE, MAX_TOTAL };
+  return { put, get, del, all, stats, open, download, sweep, checkFile, human, icon, ext, keyOf, sumSize, merge, supported, MAX_FILE, MAX_TOTAL };
 })();

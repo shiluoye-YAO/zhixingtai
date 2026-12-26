@@ -35,4 +35,21 @@ assert.ok(!r2.ok && /超过/.test(r2.msg), '总量超限应被挡下');
 assert.ok(!Attach.checkFile({ name: '空.txt', size: 0 }, 0).ok, '空文件应被挡下');
 assert.ok(!Attach.checkFile(null, 0).ok, '没选文件应被挡下');
 
-console.log('附件测试全部通过（16 项断言）');
+/* v5.79 拖拽/多选去重 + 合计 */
+const a1 = { name: '课件.pdf', size: 1000, lastModified: 111 };
+const a2 = { name: '数据.xlsx', size: 2000, lastModified: 222 };
+assert.strictEqual(Attach.sumSize([a1, a2]), 3000);
+assert.strictEqual(Attach.sumSize([]), 0);
+assert.strictEqual(Attach.sumSize([a1, null, { name: '没大小' }]), 1000);
+
+const dup = { name: '课件.pdf', size: 1000, lastModified: 111 };
+const merged = Attach.merge([a1], [dup, a2]);
+assert.strictEqual(merged.length, 2, '同名同大小同时间应算同一份');
+assert.strictEqual(merged[1].name, '数据.xlsx');
+
+const sameNameDiffSize = { name: '课件.pdf', size: 1200, lastModified: 111 };
+assert.strictEqual(Attach.merge([a1], [sameNameDiffSize]).length, 2, '同名但大小不同应保留');
+assert.strictEqual(Attach.merge([], [a1, a2, dup]).length, 2, '一次拖入多份也要去重');
+assert.strictEqual(Attach.merge([a1], []).length, 1, '没新文件时保持原样');
+
+console.log('附件测试全部通过（23 项断言）');

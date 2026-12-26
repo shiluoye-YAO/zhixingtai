@@ -3644,3 +3644,10 @@ input:focus,textarea:focus,select:focus{border-color:color-mix(in srgb,var(--acc
 .t-file-ico{font-size:18px;flex:none}
 .t-file-name{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .t-file-name em{font-style:normal;opacity:.62;font-size:11.5px}
+
+/* v5.79 任务附件：拖拽加文件 + 已选合计 */
+.t-files-sum{margin:6px 0 2px;font-size:12px;color:var(--muted,#7a7a7a)}
+.t-file.pending{border-style:dashed;opacity:.92}
+.t-file.pending em::after{content:" · 待保存";color:var(--muted,#7a7a7a)}
+#tFilesField.drop-on{outline:2px dashed var(--accent,#7c6bd6);outline-offset:6px;border-radius:10px;background:color-mix(in srgb,var(--accent,#7c6bd6) 8%,transparent)}
+#tFilesField.drop-on::after{content:"松手就把文件挂上来";display:block;margin-top:6px;font-size:12px;color:var(--accent,#7c6bd6)}
