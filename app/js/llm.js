@@ -495,12 +495,12 @@ const LLM = (() => {
         last = e;
         const msg = String(e.message || e);
         /* Key 失效 / 限流：还有备用 Key 就换一个再试 */
-        if (keyIssue(msg) && n > 1 && i < n - 1) {
+        if (keyIssue(msg) && !e.noRetry && n > 1 && i < n - 1) {
           p.keyIdx = ((p.keyIdx || 0) + 1) % n;
           continue;
         }
         /* 网络抖动或服务端 5xx：同一个 Key 退避后再试一次 */
-        if (transient(msg) && !capped()) {
+        if (transient(msg) && !capped() && !e.noRetry) {
           await sleep(450 + i * 250);
           try {
             const r = await fn(p, opts);
@@ -652,6 +652,24 @@ const LLM = (() => {
     p.lastErr = msg.slice(0, 160);
   };
 
+  /* 成功后的记账：调用次数、剩余额度、日志，call / callStream 共用 */
+  const recordSuccess = (p, opts, r) => {
+    p.lastOk = Date.now(); p.cooldownUntil = 0; p.lastErr = ''; p.lastMs = r.ms;
+    p.used = (p.used || 0) + 1;
+    const usage = r.usage || {};
+    const tk = Number(usage.total_tokens || usage.totalTokenCount ||
+      ((Number(usage.prompt_tokens) || Number(usage.input_tokens) || 0) + (Number(usage.completion_tokens) || Number(usage.output_tokens) || 0))) || 0;
+    if (p.remaining !== '' && p.remaining != null) {
+      const est = p.unit === 'tokens'
+        ? (tk || estTokens(JSON.stringify(buildMessages(opts))) + estTokens(r.text))
+        : 1;
+      if (p.unit === 'tokens') p.remaining = Math.max(0, Number(p.remaining) - est);
+      else if (p.unit === '次') p.remaining = Math.max(0, Number(p.remaining) - 1);
+    }
+    DB.addLog({ t: Date.now(), name: p.name, model: p.model, tier: p.tier, ok: true, ms: r.ms, msg: '成功' + (tk ? ` · ${tk} tokens` : ''), purpose: opts.purpose || '' });
+    DB.saveSoon();
+  };
+
   /**
    * 统一调用：按 免费 → 已有额度 → 付费 的顺序自动降级
    * @returns {Promise<{ok:boolean, text:string, provider:object, attempts:Array}>}
@@ -667,26 +685,255 @@ const LLM = (() => {
     for (const p of list) {
       try {
         const r = await callOneSmart(p, opts);
-        p.lastOk = Date.now(); p.cooldownUntil = 0; p.lastErr = ''; p.lastMs = r.ms;
-        p.used = (p.used || 0) + 1;
-        const usage = r.usage || {};
-        const tk = Number(usage.total_tokens || usage.totalTokenCount ||
-          ((Number(usage.prompt_tokens) || Number(usage.input_tokens) || 0) + (Number(usage.completion_tokens) || Number(usage.output_tokens) || 0))) || 0;
-        if (p.remaining !== '' && p.remaining != null) {
-          const est = p.unit === 'tokens'
-            ? (tk || estTokens(JSON.stringify(buildMessages(opts))) + estTokens(r.text))
-            : 1;
-          if (p.unit === 'tokens') p.remaining = Math.max(0, Number(p.remaining) - est);
-          else if (p.unit === '次') p.remaining = Math.max(0, Number(p.remaining) - 1);
-        }
-        DB.addLog({ t: Date.now(), name: p.name, model: p.model, tier: p.tier, ok: true, ms: r.ms, msg: '成功' + (tk ? ` · ${tk} tokens` : ''), purpose: opts.purpose || '' });
-        DB.saveSoon();
+        recordSuccess(p, opts, r);
         return { ok: true, text: r.text, provider: p, usage: r.usage, attempts };
       } catch (e) {
         coolDown(p, e);
         attempts.push({ provider: p.name, tier: p.tier, msg: String(e.message || e) });
         DB.addLog({ t: Date.now(), name: p.name, model: p.model, tier: p.tier, ok: false, ms: 0, msg: String(e.message || e).slice(0, 120), purpose: opts.purpose || '' });
         console.warn('[LLM] 失败，切换到下一个：', p.name, e.message);
+      }
+    }
+    DB.saveSoon();
+    let tail = '';
+    const netFail = attempts.some(a => /Failed to fetch|NetworkError|ERR_|TypeError|fetch/i.test(a.msg));
+    if (netFail && proxyOn()) tail = '；提示：请用「启动知行台（含AI）」打开，它会同时开启本机转发（' + proxyBase() + '），浏览器直连模型接口会被跨域拦住';
+    const e = new Error('所有模型都调用失败：' + attempts.map(a => a.provider + '（' + a.msg + '）').join('；') + tail);
+    e.code = 'ALL_FAILED';
+    e.attempts = attempts;
+    throw e;
+  };
+
+  /* ---------- 流式输出：SSE 边收边解析，每个增量回调给页面 ---------- */
+
+  /* 从一个 HTTP 响应里把回答读出来。kind: openai / anthropic / gemini
+     正常是 SSE（text/event-stream）；如果对面忽略了 stream 参数直接回 JSON，也照样能读。
+     onActivity：每读到一块数据就调一次，用来给「空闲超时」续命 */
+  const readAnswerStream = async (res, kind, onDelta, onActivity) => {
+    const acc = { text: '' };
+    const emit = (t) => {
+      if (!t) return;
+      acc.text += t;
+      try { onDelta(t, acc.text); } catch (_) { }
+    };
+    const ctype = ((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
+
+    if (ctype.indexOf('text/event-stream') < 0) {
+      /* 对面没按 SSE 回：整段 JSON，一次给完 */
+      const raw = await res.text();
+      if (onActivity) onActivity();
+      let data = null;
+      try { data = JSON.parse(raw); } catch (_) { }
+      if (!data || typeof data !== 'object') throw new Error('接口返回了读不懂的内容（HTTP ' + res.status + '）');
+      if (data.error) throw new Error(typeof data.error === 'string' ? data.error : (data.error.message || JSON.stringify(data.error).slice(0, 200)));
+      let text = '', usage = null;
+      if (kind === 'anthropic') {
+        text = (data.content || []).map(c => c.text || '').join('');
+        usage = data.usage || null;
+      } else if (kind === 'gemini') {
+        const cand = (data.candidates || [])[0];
+        text = cand ? ((cand.content && cand.content.parts) || []).map(x => x.text || '').join('') : '';
+        usage = data.usageMetadata || null;
+      } else {
+        const ch = (data.choices || [])[0];
+        text = ch ? ((ch.message ? ch.message.content : ch.text) || '') : '';
+        usage = data.usage || null;
+      }
+      text = String(text || '').trim();
+      if (!text) throw new Error('返回内容为空');
+      emit(text);
+      return { text, usage };
+    }
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '', usage = null;
+    const handleData = (payload) => {
+      if (payload === '[DONE]') return;
+      let j;
+      try { j = JSON.parse(payload); } catch (_) { return; }
+      if (!j || typeof j !== 'object') return;
+      if (j.error) {
+        const m = typeof j.error === 'string' ? j.error : (j.error.message || '流式返回出错');
+        throw new Error(m);
+      }
+      if (kind === 'anthropic') {
+        if (j.type === 'content_block_delta' && j.delta && typeof j.delta.text === 'string') emit(j.delta.text);
+        else if (j.type === 'message_start' && j.message && j.message.usage) usage = { input_tokens: j.message.usage.input_tokens || 0, output_tokens: 0 };
+        else if (j.type === 'message_delta' && j.usage) usage = Object.assign({}, usage || {}, { output_tokens: j.usage.output_tokens || 0 });
+      } else if (kind === 'gemini') {
+        const cand = (j.candidates || [])[0];
+        if (cand && cand.content && Array.isArray(cand.content.parts)) emit(cand.content.parts.map(x => x.text || '').join(''));
+        if (j.usageMetadata) usage = j.usageMetadata;
+      } else {
+        const ch = (j.choices || [])[0];
+        if (ch) {
+          const d = ch.delta || ch.message || {};
+          const t = d.content;
+          if (typeof t === 'string') emit(t);
+          else if (Array.isArray(t)) emit(t.map(x => (x && (x.text || x.content)) || '').join(''));
+        }
+        if (j.usage) usage = j.usage;
+      }
+    };
+    const handleLine = (line) => {
+      const s = line.replace(/\r$/, '');
+      if (!s || s.charAt(0) === ':') return;
+      if (s.indexOf('data:') === 0) {
+        const payload = s.slice(5).trim();
+        if (payload) handleData(payload);
+      } else if (s.charAt(0) === '{') {
+        handleData(s.trim());
+      }
+    };
+    try {
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        if (onActivity) onActivity();
+        buf += dec.decode(step.value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          handleLine(buf.slice(0, idx));
+          buf = buf.slice(idx + 1);
+        }
+      }
+      buf += dec.decode();
+      if (buf.trim()) handleLine(buf);
+    } finally {
+      try { reader.releaseLock(); } catch (_) { }
+    }
+    return { text: acc.text.trim(), usage };
+  };
+
+  /* 和 callOne 发一样的请求，只是打开 stream:true，并给每个增量回调 onDelta(增量, 到目前为止的全文) */
+  const callOneStream = async (p, opts, onDelta) => {
+    const key = keyOf(p);
+    const model = (p.model || '').trim();
+    if (!model) throw new Error('未填写模型名');
+    bumpUsed(p);
+    const t0 = performance.now();
+    const kind = p.kind === 'anthropic' ? 'anthropic' : (p.kind === 'gemini' ? 'gemini' : 'openai');
+    let url, headers, payload;
+
+    if (kind === 'anthropic') {
+      url = finalUrl((p.baseUrl || '').replace(/\/+$/, '') + '/messages');
+      headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      };
+      payload = {
+        model, max_tokens: opts.maxTokens || 2000, temperature: opts.temperature ?? 0.7,
+        system: opts.system || undefined, stream: true,
+        messages: buildMessages(opts).filter(m => m.role !== 'system').map(m => ({ role: m.role, content: m.content }))
+      };
+    } else if (kind === 'gemini') {
+      const base = (p.baseUrl || '').replace(/\/+$/, '');
+      url = finalUrl(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`);
+      const sys = opts.system ? { system_instruction: { parts: [{ text: opts.system }] } } : {};
+      const contents = buildMessages(opts).filter(m => m.role !== 'system')
+        .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+      headers = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
+      payload = Object.assign({
+        contents,
+        generationConfig: Object.assign({
+          temperature: opts.temperature ?? 0.7,
+          maxOutputTokens: opts.maxTokens || 2000
+        }, opts.json ? { responseMimeType: 'application/json' } : {})
+      }, sys);
+    } else {
+      url = finalUrl(chatUrl(p));
+      headers = Object.assign({}, chatHeaders(p, key));
+      headers.Accept = headers.Accept || 'text/event-stream';
+      payload = {
+        model,
+        messages: buildMessages(opts),
+        temperature: opts.temperature ?? 0.7,
+        max_tokens: opts.maxTokens || 2000,
+        stream: true
+      };
+      if (opts.json) payload.response_format = { type: 'json_object' };
+      if (p.extraBody && typeof p.extraBody === 'object') Object.assign(payload, p.extraBody);
+      /* 个别厂商的 extraBody 里写死了 stream:false，这里盖回来 */
+      payload.stream = true;
+    }
+
+    /* 流式请求不设整段超时，改成「空闲超时」：120 秒没有任何新数据才中止，每来一块就重新计时 */
+    const ctl = new AbortController();
+    let idle = null;
+    const arm = (ms) => { try { clearTimeout(idle); } catch (_) { } idle = setTimeout(() => { try { ctl.abort(); } catch (_) { } }, ms); };
+    arm(Math.max(30000, Number(p.timeout) * 1000 || 120000));
+    try {
+      const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: ctl.signal });
+      if (!res.ok) {
+        let raw = '';
+        try { raw = await res.text(); } catch (_) { }
+        let data = null;
+        try { data = JSON.parse(raw); } catch (_) { }
+        const e = new Error(errText({ ok: res.ok, status: res.status, data, raw }));
+        e.status = res.status;
+        e.streamTried = true;
+        throw e;
+      }
+      arm(120000);
+      let gotAny = false;
+      const watch = (d, full) => { if (d) gotAny = true; try { onDelta(d, full); } catch (_) { } };
+      let result;
+      try {
+        result = await readAnswerStream(res, kind, watch, () => arm(120000));
+      } catch (err) {
+        /* 已经出了字再出错：告诉上层别偷偷重试，免得两段回答拼在一起 */
+        if (gotAny) err.noRetry = true;
+        throw err;
+      }
+      if (!result.text) throw new Error('返回内容为空');
+      return { text: result.text, usage: result.usage || null, ms: Math.round(performance.now() - t0) };
+    } finally {
+      try { clearTimeout(idle); } catch (_) { }
+    }
+  };
+
+  /* 统一流式调用：和 call 一样按 免费 → 已有额度 → 付费 降级。
+     一家还没出字就失败（比如不支持 stream）会自动退回整段请求再试；已经出字了再断，就不换模型，免得两段回答拼在一起 */
+  const callStream = async (opts = {}, onDelta = null) => {
+    const list = route();
+    if (!list.length) {
+      const e = new Error('没有可用的模型');
+      e.code = 'NO_PROVIDER';
+      throw e;
+    }
+    const emit = typeof onDelta === 'function' ? onDelta : function () { };
+    const attempts = [];
+    for (const p of list) {
+      let got = '';
+      const onChunk = (d, full) => { if (d) { got = full || (got + d); emit(d, got); } };
+      try {
+        let r;
+        try {
+          r = await callOneSmart(p, opts, (pp, oo) => callOneStream(pp, oo, onChunk));
+        } catch (e1) {
+          if (got) throw e1;
+          /* 还没出字：多半是这家不支持流式，退回普通整段请求再试一次 */
+          r = await callOneSmart(p, opts);
+          if (r && r.text) { got = r.text; emit(r.text, r.text); }
+        }
+        if (!r.usage) r.usage = { total_tokens: estTokens(JSON.stringify(buildMessages(opts))) + estTokens(r.text) };
+        recordSuccess(p, opts, r);
+        return { ok: true, text: r.text, provider: p, usage: r.usage, attempts, streamed: !!got };
+      } catch (e) {
+        if (got) {
+          const err = new Error('回答到一半断了：' + String(e.message || e).slice(0, 160));
+          err.code = 'STREAM_BROKEN';
+          err.partial = got;
+          throw err;
+        }
+        coolDown(p, e);
+        attempts.push({ provider: p.name, tier: p.tier, msg: String(e.message || e) });
+        DB.addLog({ t: Date.now(), name: p.name, model: p.model, tier: p.tier, ok: false, ms: 0, msg: String(e.message || e).slice(0, 120), purpose: opts.purpose || '' });
+        console.warn('[LLM] 流式失败，切换到下一个：', p.name, e.message);
       }
     }
     DB.saveSoon();
@@ -734,6 +981,6 @@ const LLM = (() => {
     return newProvider(pr);
   });
 
-  return { TIERS, TIER_NAME, TIER_HINT, PROXY_DEFAULT, proxyOn, proxyBase, finalUrl, probeProxy, PRESETS, DOMESTIC_PIDS, domesticPresets, defaultProviders, newProvider, keyList, keyOf, route, plannedOrder, summary, call, test, statusOf, usedToday, estTokens, callOne, callVision, canSee };
+  return { TIERS, TIER_NAME, TIER_HINT, PROXY_DEFAULT, proxyOn, proxyBase, finalUrl, probeProxy, PRESETS, DOMESTIC_PIDS, domesticPresets, defaultProviders, newProvider, keyList, keyOf, route, plannedOrder, summary, call, callStream, test, statusOf, usedToday, estTokens, callOne, callOneStream, callVision, canSee };
 })();
 

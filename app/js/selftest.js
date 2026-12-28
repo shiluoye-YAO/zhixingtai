@@ -129,6 +129,7 @@
       const q = LLM.newProvider();
       q.dayKey = k; q.dayUsed = 7;
       ok('每日计数可持久化', LLM.usedToday(q) === 7, `读回 ${LLM.usedToday(q)} 次`);
+      ok('AI 流式接口', typeof LLM.callStream === 'function' && typeof LLM.callOneStream === 'function', 'SSE 逐字输出已接好');
     } catch (e) { ok('模型路由增强', false, e.message); }
 
     try {

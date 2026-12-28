@@ -16,3 +16,6 @@ dist/
 
 # 发布备份（每发一次就多一份，不进仓库）
 _backups/
+
+# 外壳编译产物（build.ps1 生成）
+shell/bin/

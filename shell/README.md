@@ -1,0 +1,60 @@
+# 桌面外壳源码（C# / .NET Framework 4.8 + WebView2）
+
+`知行台.exe` 是知行台的 Windows 桌面外壳：一个 WinForms 窗口，里面用 WebView2 加载 `app/index.html`，同时内置一个本地 HTTP 服务（`LocalServer`）给页面转发模型请求、给手机端传文件（`PhoneServer`）、提供 MCP 服务等。
+
+## 源码从哪来的
+
+原来的 C# 源码在早期整理时丢了，仓库里只剩编译好的 `知行台.exe`（5.69.0.0）。这份目录是用 **ILSpy 反编译已安装的那份 exe** 回收出来的：
+
+```
+ilspycmd.exe -p -o shell <安装目录>\知行台.exe
+```
+
+反编译结果已按功能拆好文件名（`LocalServer.cs`、`MainForm.cs`、`PhoneServer.cs`、`Program.cs`、`ProxyBridge.cs`、`ShotOverlay.cs`、`AssemblyInfo.cs`），并用同样的编译器参数重新编译一份，跟原 exe 做类型/方法清单对比：只差在编译器生成的名字上，功能一致。
+
+| 文件 | 内容 |
+|---|---|
+| `MainForm.cs` | 主窗口、托盘、快捷键、截屏浮层、窗口消息（约 52 KB，最大的一块） |
+| `LocalServer.cs` | 本地 HTTP 服务：`/proxy` 转发模型请求、MCP 服务（Streamable HTTP + 审计 + 只读模式）、各类给页面用的本机能力 |
+| `PhoneServer.cs` | 「手机传文件」的局域网服务 |
+| `ShotOverlay.cs` | 截屏框选浮层 |
+| `Program.cs` | 入口、单实例、启动参数 |
+| `ProxyBridge.cs` | 极小，转调 `LocalServer` |
+| `AssemblyInfo.cs` | 版本号 `5.83.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.83`） |
+| `app.manifest` | 管理员权限、DPI 感知等 |
+| `build.ps1` | 编译脚本（见下） |
+
+## 怎么编译
+
+需要：
+- 本机已装好知行台（`%LOCALAPPDATA%\Programs\Zhixingtai` 里有 `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`，脚本会去那里引用）；
+- .NET Framework 4.x 自带的程序集 + `System.Speech`（GAC）；
+- Roslyn 编译器：脚本依次找 `%LOCALAPPDATA%\Zhixingtai\tools\roslyn\csc.exe` → `%TEMP%\zxt-roslyn\x\tasks\net472\csc.exe` → 都没有就从 nuget 下载 `Microsoft.Net.Compilers.Toolset` 并解压到 `%LOCALAPPDATA%\Zhixingtai\tools\roslyn`（系统自带的 .NET 4.x `csc.exe` 只支持 C# 5，编不过文件级 namespace，所以必须 Roslyn）。
+
+```powershell
+# 只编译：产物在 shell\bin\知行台.exe，不动安装目录
+powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1
+
+# 编译并覆盖安装目录（会先关掉正在运行的知行台）
+powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
+```
+
+编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.83）
+
+- **代理支持 SSE 流式输出**（`LocalServer.cs` 的 `ProxyUrl`）：原来不管响应是什么都先整段读进内存再写回去，流式会被憋成一整块。现在：
+  - 判定流式请求：URL 带 `alt=sse` 或 `:streamGenerateContent`，或请求体里 `"stream": true`；
+  - 流式请求关闭自动解压、带 `Accept-Encoding: identity`，超时放宽到 300 s / 读写 600 s；
+  - 响应是 `text/event-stream` 或请求要流式时，回 `Transfer-Encoding: chunked` + `X-Zxt-Stream: 1`（保留全部 CORS 头），按 4 KB 块边读上游边 `Flush` 下去，最后写 `0\r\n\r\n` 结束块；
+  - 普通 JSON 响应走原来的 `Write` 路径，行为不变；
+  - 流已开头之后上游出错直接结束，不再往已开始的响应里写 502。
+- **版本号 5.69.0.0 → 5.83.0.0**（`AssemblyInfo.cs`）；MCP `serverInfo.version` 同步改成 `5.83`。
+
+改完用独立测试程序（反射加载 `知行台.exe` 里的 `LocalServer`，起一个真 TCP 假上游每 400 ms 吐一块）实测：请求后 380 ms 收到响应头与第一块，1.18 s 第三块，1.58 s 结束块；普通 JSON 仍是 `Content-Length` 非 chunked。
+
+## 注意
+
+- `shell\bin\` 是编译产物，不进仓库。
+- 发布只会改安装目录的 `知行台.exe`，`app\` 网页层仍走 `tools\publish.ps1`。
+- 改了 `LocalServer.cs` 这类文件后，重新 `build.ps1 -Deploy` 即可；改了网页层只需 `publish.ps1`，不用重编 exe。

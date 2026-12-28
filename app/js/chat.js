@@ -5,6 +5,8 @@ const AIChat = (() => {
   let mask = null, panel = null, body = null, input = null, sendBtn = null, statusEl = null, footNote = null, fileInput = null, lastFile = null;
   let msgs = [];
   let busy = false;
+  /* 正在流式回字时的临时回答：{ text }，出完就清空并落进 msgs */
+  let live = null;
   let useContext = (() => { try { return localStorage.getItem('zxt_ai_ctx') !== '0'; } catch (_) { return true; } })();
   let agentMode = (() => { try { return localStorage.getItem('zxt_ai_agent') !== '0'; } catch (_) { return true; } })();
 
@@ -275,7 +277,8 @@ const AIChat = (() => {
       '一次最多 8 个 action；只做用户明确要求或完成这件事明显必要的事，不要顺手改无关数据。',
       'reply 用一句话说明结果或结论；如果用户只是提问，actions 给空数组，reply 直接回答。',
       '所有日期用 YYYY-MM-DD，时间用 24 小时制 HH:MM；不确定的字段留空。',
-      '删除、清空、改规则这类动作也可以直接做，但必须在 reply 里说清楚改了什么。'
+      '删除、清空、改规则这类动作也可以直接做，但必须在 reply 里说清楚改了什么。',
+      '（多轮）如果这件事分几步做更稳，或者要做的动作超过 8 条，这一轮先做前几步就行：系统把「已执行」结果发回来以后，你还能接着给下一轮的 actions，最多 3 轮。已经全部做完的那一轮，actions 给空数组、reply 写最终结果；没做完的不要把话说死。'
     ].join('\n');
   };
 
@@ -681,7 +684,9 @@ const AIChat = (() => {
           </div>
         </div>`;
       }).join('');
-      if (busy) body.insertAdjacentHTML('beforeend', `<div class="ai-msg ai"><div class="ai-av" aria-hidden="true">知</div><div class="ai-bubble"><div class="ai-typing"><i></i><i></i><i></i></div></div></div>`);
+      if (busy) body.insertAdjacentHTML('beforeend', live && live.text
+        ? `<div class="ai-msg ai"><div class="ai-av" aria-hidden="true">知</div><div class="ai-bubble"><div class="ai-text ai-stream-text">${U.esc(live.text)}</div><div class="ai-meta">正在回答…</div></div></div>`
+        : `<div class="ai-msg ai"><div class="ai-av" aria-hidden="true">知</div><div class="ai-bubble"><div class="ai-typing"><i></i><i></i><i></i></div></div></div>`);
     }
     statusEl.textContent = statusText();
     if (sendBtn) { sendBtn.disabled = busy || !usable(); sendBtn.textContent = busy ? '思考中' : '发送'; }
@@ -730,40 +735,92 @@ const AIChat = (() => {
     add('assistant', lines.join('\n'), false, { by: '本地统计' });
   };
 
-  /* 全权执行：让模型直接输出 actions，应用内立刻执行；执行结果和回答一起回显 */
-  const callAgent = async (text, prior) => {
-    const payload = {
-      指令: text,
-      参考: (typeof Dock !== 'undefined' && Dock.contextPacket) ? Dock.contextPacket() : {},
-      最近对话: (prior || []).slice(-6)
-    };
+  /* 全权执行：让模型输出 actions，应用内立刻执行；执行结果和回答一起回显。
+     支持多轮：模型看过上一轮执行结果后还能接着给下一轮 actions，最多 3 轮；
+     输出不是合法 JSON 时，自动用「只要 JSON」的提示再问一次。 */
+  const AGENT_ROUNDS = 3;
+  const agentCall = async (payload) => {
     const r = await LLM.call({
       system: agentSystemPrompt(),
       user: JSON.stringify(payload),
       json: true,
       temperature: 0.2,
-      maxTokens: 1400,
+      maxTokens: 1600,
       purpose: 'AI 全权执行'
     });
-    const o = U.parseJSONLoose(r.text);
-    const meta = { by: r.provider && r.provider.name, tk: tokenCount(r.usage), ms: r.provider && r.provider.lastMs };
-    if (!o || (typeof o.reply !== 'string' && !Array.isArray(o.actions))) {
-      return Object.assign({ text: r.text || '模型没有返回内容。' }, meta);
-    }
-    const reply = String(o.reply || '').trim();
-    const acts = Array.isArray(o.actions) ? o.actions : [];
-    let exec = { items: [], undoable: false };
-    if (acts.length && typeof Dock !== 'undefined' && Dock.execute) {
-      try { exec = Dock.execute(acts); }
-      catch (e) { exec = { items: [{ kind: 'warn', text: '执行失败：' + String(e.message || e).slice(0, 100) }], undoable: false }; }
-    }
+    const read = (txt) => {
+      const o = U.parseJSONLoose(txt);
+      return (o && (typeof o.reply === 'string' || Array.isArray(o.actions))) ? o : null;
+    };
+    let o = read(r.text);
+    if (o) return { o, r };
+    /* 不是合法 JSON：带上原话再问一次，要它只吐 JSON */
+    const fix = await LLM.call({
+      system: agentSystemPrompt(),
+      user: JSON.stringify(Object.assign({}, payload, {
+        上次输出不是合法JSON: String(r.text || '').slice(0, 600),
+        要求: '只输出一个 JSON 对象 {"reply":"一句话","actions":[...]}，不要任何解释、不要 Markdown 代码块'
+      })),
+      json: true,
+      temperature: 0,
+      maxTokens: 1400,
+      purpose: 'AI 全权执行·修复'
+    });
+    o = read(fix.text);
+    return o ? { o, r: fix } : { o: null, r };
+  };
+
+  const callAgent = async (text, prior) => {
+    const mkBase = () => ({
+      指令: text,
+      参考: (typeof Dock !== 'undefined' && Dock.contextPacket) ? Dock.contextPacket() : {},
+      最近对话: (prior || []).slice(-6)
+    });
+    let payload = mkBase();
     const lines = [];
-    lines.push(reply || (exec.items.length ? '已经按你说的做了。' : '收到。'));
-    if (exec.items.length) {
-      lines.push('', '已执行：');
-      exec.items.slice(0, 10).forEach(it => lines.push('· ' + String((it && it.text) || '').slice(0, 180)));
+    const execAll = [];
+    let undoable = false, by = '', tk = 0, ms = 0, raw = '', rounds = 0;
+
+    for (let round = 1; round <= AGENT_ROUNDS; round++) {
+      const { o, r } = await agentCall(payload);
+      rounds = round;
+      by = (r.provider && r.provider.name) || by;
+      tk += tokenCount(r.usage);
+      ms = (r.provider && r.provider.lastMs) || ms;
+      if (!o) { raw = r.text || ''; break; }
+      const reply = String(o.reply || '').trim();
+      const acts = (Array.isArray(o.actions) ? o.actions : []).slice(0, 8);
+      if (reply) lines.push(reply);
+      if (!acts.length) break;
+
+      let exec = { items: [], undoable: false };
+      if (typeof Dock !== 'undefined' && Dock.execute) {
+        try { exec = Dock.execute(acts); }
+        catch (e) { exec = { items: [{ kind: 'warn', text: '执行失败：' + String(e.message || e).slice(0, 100) }], undoable: false }; }
+      }
+      execAll.push(...exec.items);
+      if (exec.undoable) undoable = true;
+      /* 全是 warn（没一条真正生效）就不再往下问了，免得模型在错的地方打转 */
+      if (!exec.items.some(it => it && it.kind !== 'warn')) break;
+      if (round === AGENT_ROUNDS) break;
+
+      payload = Object.assign(mkBase(), {
+        进度: '第 ' + round + ' 轮已执行完，下面是这一轮的结果。还有没做完的步骤就继续给 actions（最多 8 条）；已经全部做完就 actions 给空数组、reply 说最终结果。',
+        上一轮回复: reply,
+        已执行: exec.items.slice(0, 12).map(it => String((it && it.text) || '').slice(0, 180))
+      });
     }
-    return Object.assign({ text: lines.join('\n'), undo: !!exec.undoable }, meta);
+
+    if (!lines.length && raw) return { text: String(raw).slice(0, 4000), by, tk, ms };
+
+    const out = [];
+    out.push(lines.join('\n') || (execAll.length ? '已经按你说的做了。' : '收到。'));
+    if (execAll.length) {
+      out.push('', '已执行：');
+      execAll.slice(0, 16).forEach(it => out.push('· ' + String((it && it.text) || '').slice(0, 180)));
+    }
+    if (rounds > 1) out.push('', '（分 ' + rounds + ' 轮完成）');
+    return { text: out.join('\n'), undo: undoable, by, tk, ms };
   };
 
   const send = async (preset, opts = {}) => {
@@ -781,18 +838,42 @@ const AIChat = (() => {
       .map(m => ({ role: m.role, content: m.content }));
     if (!opts.resend) add('user', text);
     if (input) { input.value = ''; input.style.height = 'auto'; }
-    busy = true; render();
+    busy = true; live = null; render();
+
+    /* 流式回答：把正在生成的半段文字直接写进最后那个气泡，不再整块重绘 */
+    const paintLive = () => {
+      if (!live || !body) return;
+      let t = body.querySelector('.ai-stream-text');
+      if (!t) {
+        const typing = body.querySelector('.ai-typing');
+        const holder = typing ? typing.closest('.ai-msg') : null;
+        if (holder) holder.remove();
+        body.insertAdjacentHTML('beforeend', `<div class="ai-msg ai"><div class="ai-av" aria-hidden="true">知</div><div class="ai-bubble"><div class="ai-text ai-stream-text"></div><div class="ai-meta">正在回答…</div></div></div>`);
+        t = body.querySelector('.ai-stream-text');
+      }
+      if (t) t.textContent = live.text;
+      if (sendBtn) sendBtn.textContent = '回答中';
+      body.scrollTop = body.scrollHeight;
+    };
+
     try {
-      const res = agentMode && typeof Dock !== 'undefined' && Dock.execute
-        ? await callAgent(text, prior)
-        : await LLM.call({
+      let res;
+      if (agentMode && typeof Dock !== 'undefined' && Dock.execute) {
+        res = await callAgent(text, prior);
+      } else {
+        res = await LLM.callStream({
           system: systemPrompt(),
           messages: prior,
           user: text,
           temperature: 0.55,
           maxTokens: 900,
           purpose: 'AI 对话'
+        }, (d, full) => {
+          live = { text: String(full != null ? full : ((live && live.text) || '') + String(d || '')) };
+          paintLive();
         });
+      }
+      live = null;
       add('assistant', res.text || '模型没有返回内容，再说一次试试。', false, {
         by: (res.provider && res.provider.name) || res.by,
         tk: tokenCount(res.usage) || res.tk,
@@ -800,9 +881,13 @@ const AIChat = (() => {
         undo: !!res.undo
       });
     } catch (e) {
-      add('assistant', '这次没连上：' + String(e.message || e).slice(0, 220), true);
+      live = null;
+      const part = (e && e.partial) ? String(e.partial) : '';
+      add('assistant', part
+        ? (part + '\n\n（' + String(e.message || e).slice(0, 160) + '）')
+        : ('这次没连上：' + String(e.message || e).slice(0, 220)), true);
     } finally {
-      busy = false; render();
+      live = null; busy = false; render();
       if (input) { input.disabled = false; input.focus(); }
     }
   };

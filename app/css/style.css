@@ -2299,6 +2299,9 @@ html[data-theme="dark"] .cal-day .ld.heavy{color:#fb923c}
 .ai-typing i{width:6px;height:6px;border-radius:50%;background:var(--text-3);animation:aiDot 1s infinite ease-in-out}
 .ai-typing i:nth-child(2){animation-delay:.15s}
 .ai-typing i:nth-child(3){animation-delay:.3s}
+/* 流式回答：逐字出字时句尾跟一个闪烁的光标 */
+.ai-stream-text::after{content:"▍";margin-left:2px;color:var(--accent);opacity:.75;animation:aiCaret 1s steps(2,start) infinite}
+@keyframes aiCaret{50%{opacity:0}}
 .ai-foot{flex:0 0 auto;border-top:1px solid var(--line);padding:10px 16px 14px;background:var(--panel)}
 .ai-tip{font-size:10.5px;color:var(--text-3);margin-bottom:8px}
 .ai-quick{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
