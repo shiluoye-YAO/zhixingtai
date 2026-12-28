@@ -20,7 +20,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.84.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.84`） |
+| `AssemblyInfo.cs` | 版本号 `5.85.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.85`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -40,6 +40,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.85）
+
+REST 路由补全，**20 → 27 个接口**（`LocalServer.cs`）：
+
+- `RestRoutes[27]`：新增 `DELETE /api/tasks/{id}`→`delete_task`、`DELETE /api/events/{id}`→`delete_event`、`PATCH /api/notes/{id}`→`update_note`、`DELETE /api/notes/{id}`→`delete_note`、`POST /api/habits/{id}/uncheck`→`uncheck_habit`、`GET /api/money?month=`→`money_month`、`GET /api/countdowns`→`list_countdowns`。
+- `RestApi` 分派：`tasks`/`events`/`notes`/`habits` 分支各加对应的 DELETE / PATCH 子路由；`money` 分支改成 `GET`→`money_month`（`month` 查询参数）、`POST`→`add_money`；新增 `countdowns` 分支（GET）。
+- OpenAPI 由路由表自动生成，path 从 13 条变成 17 条（25 个操作）；`ApiVersion` 与 MCP `serverInfo.version` 同步为 `5.85`；`AssemblyInfo` 5.85.0.0。
+- 网页层 `app/js/api.js` 加 7 个 REST 专用处理（不在 MCP 15 个工具清单里）；`app/js/selftest.js` 110 → 112 项；`app/js/view-settings.js` 文案改 27。
+
+验证：`%TEMP%\zxt-restlab\RestLab.cs` 43 项断言全过（索引 27 接口、7 条新路由、PATCH 合并 id、DELETE 后 404、DELETE /api/today → 405、OpenAPI 17 路径、版本头 5.85）；`tests/api-rest.test.js` 38 项断言全过；安装版真机端到端 55 项全过。
+
+另：`tools/publish.ps1` 发布时会把 `zxt.cmd` 与 `tools/zxt.ps1` 复制到安装目录（失败只提示不中断）。
 
 ## 改了什么（5.84）
 
