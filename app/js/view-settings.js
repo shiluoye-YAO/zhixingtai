@@ -433,6 +433,9 @@ const ViewSettings = {
         { name: 'week_overview', description: '汇总未来 7 天的日程、截止任务和空档。', input_schema: { type: 'object', properties: {} } }
       ]
     }, null, 2);
+    /* v5.84：同一套 ZxtApi 也开放成本地 REST（外壳 /api/*），这里算出给用户复制的地址（令牌和 MCP 同一个） */
+    let restAddr = '';
+    try { const ru = new URL(window.ZXT_MCP_URL || ''); restAddr = ru.origin + '/api?t=' + (ru.searchParams.get('t') || ''); } catch (_) { }
     U.modal({
       title: 'AI 工具接入',
       wide: true,
@@ -446,9 +449,18 @@ const ViewSettings = {
             ${window.ZXT_MCP_STDIO ? '<button class="btn btn-sm" id="aitCopyStdio" title="Claude Desktop 这类只支持命令启动的客户端用这个">复制 stdio 配置</button>' : ''}
             <button class="btn btn-sm" id="aitTestMcp">测一下</button>
           </div>
-          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词。</p>
+          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词，另有 20 个 REST 接口。</p>
           <label class="mcp-ro"><input type="checkbox" id="mcpReadOnly"> <span>只读模式：AI 只能看，不能改</span><em>默认关</em></label>
           <div class="mcp-audit" id="mcpAudit">最近调用：读取中…</div>
+          ${restAddr ? `<div class="mcp-rest">
+            <div class="mcp-head"><b>本地 REST API</b><span class="mcp-stat">给脚本 / 快捷指令 / Python 用</span></div>
+            <code id="restUrl" class="mcp-url">${U.esc(restAddr)}</code>
+            <div class="mcp-acts">
+              <button class="btn btn-sm" id="aitCopyRest">复制 REST 地址</button>
+              <button class="btn btn-sm" id="aitCopyRestDoc">复制接口速查</button>
+            </div>
+            <p class="mcp-note">和 MCP 共用令牌，同样只监听 127.0.0.1、同样受只读模式约束。接口清单看 GET /api，OpenAPI 3 描述在 GET /api/openapi.json（可导入 Postman / Apifox）。</p>
+          </div>` : ''}
         </div>` : '<p class="small muted" style="margin-top:10px">MCP 服务只在桌面版里提供。</p>'}
         <div class="ai-tool-grid">
           <label class="field"><span>今日上下文（可直接复制）</span><textarea id="aitCtx" rows="9" readonly>${U.esc(md)}</textarea></label>
@@ -508,6 +520,50 @@ const ViewSettings = {
             const ok = await U.copyText(conf);
             U.toast(ok ? '客户端配置已复制，粘到 MCP 设置里' : '复制失败，可以手动复制', ok ? 'ok' : 'err');
           };
+          /* v5.84：本地 REST 地址与接口速查（令牌同 MCP） */
+          const restAddr2 = (() => { try { const ru = new URL(mcp); return { base: ru.origin + '/api', tok: ru.searchParams.get('t') || '' }; } catch (_) { return null; } })();
+          if (restAddr2) {
+            const rBase = restAddr2.base, rTok = restAddr2.tok;
+            const restDoc = [
+              '知行台 · 本地 REST API 速查（只监听 127.0.0.1）',
+              '基址：' + rBase + '　令牌：每条地址后加 ?t=' + rTok + '，或请求头 Authorization: Bearer <令牌>',
+              '成功直接返回数据 JSON；失败返回 {"ok":false,"error":"原因"}，HTTP 400 / 404 / 405 等',
+              '',
+              'GET    /today                         今天的日程 / 任务 / 事项 / 习惯 / 记账',
+              'GET    /tasks?status=todo&course=&due_before=&limit=50   列任务（status=todo|doing|done|all）',
+              'POST   /tasks                         建任务 {"title":"写实验报告","due":"2026-12-31","est":90,"priority":1}',
+              'GET    /tasks/{id}                    看一条任务',
+              'PATCH  /tasks/{id}                    改任务 {"due":"2027-01-02","priority":0}',
+              'POST   /tasks/{id}/complete           完成任务（重复任务自动生成下一条）',
+              'GET    /events?from=&to=              按日期段列日程（默认今天起 7 天，最多 61 天）',
+              'POST   /events                        加日程 {"title":"组会","date":"2026-12-30","start":"14:00","end":"16:00"}',
+              'GET    /notes?include_done=false&limit=50   列事项',
+              'POST   /notes                         记事项 {"title":"问问老师","content":"…"}',
+              'GET    /habits                        列习惯（今天是否打卡、连续天数）',
+              'POST   /habits/{id}/check             打卡 {"date":"2026-12-29"}',
+              'POST   /money                         记一笔 {"amount":12.5,"type":"out","category":"餐饮"}',
+              'GET    /week                          周概览（未来 7 天）',
+              'GET    /stats?days=30                 统计',
+              'GET    /search?q=作业&scope=all&limit=30   搜索（scope=all|task|note|event）',
+              'GET    /plan?horizon=1                排期建议（只算不写）',
+              'GET    /api                           接口清单　　GET /api/openapi.json　OpenAPI 3 描述',
+              '',
+              'curl 例子（cmd.exe 里跑）：',
+              'curl.exe "' + rBase + '/today?t=' + rTok + '"',
+              'curl.exe -X POST "' + rBase + '/tasks?t=' + rTok + '" -H "Content-Type: application/json" -d "{\\"title\\":\\"写实验报告\\",\\"due\\":\\"2026-12-31\\"}"',
+              'PowerShell 例子：$h=@{Authorization="Bearer ' + rTok + '"}; Invoke-RestMethod "' + rBase + '/today" -Headers $h'
+            ].join('\n');
+            const bRest = U.$('#aitCopyRest', el);
+            if (bRest) bRest.onclick = async () => {
+              const ok = await U.copyText(rBase + '?t=' + rTok);
+              U.toast(ok ? 'REST 地址已复制（按接口速查把 /api 换成 /api/today 这类路径）' : '复制失败，可以手动选中地址', ok ? 'ok' : 'err');
+            };
+            const bRestDoc = U.$('#aitCopyRestDoc', el);
+            if (bRestDoc) bRestDoc.onclick = async () => {
+              const ok = await U.copyText(restDoc);
+              U.toast(ok ? '接口速查已复制' : '复制失败，可以手动复制', ok ? 'ok' : 'err');
+            };
+          }
           const stdio = U.$('#aitCopyStdio', el);
           if (stdio) stdio.onclick = async () => {
             const conf = JSON.stringify({ mcpServers: { zhixingtai: { command: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', window.ZXT_MCP_STDIO] } } }, null, 2);

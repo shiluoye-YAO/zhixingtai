@@ -20,7 +20,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.83.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.83`） |
+| `AssemblyInfo.cs` | 版本号 `5.84.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.84`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -40,6 +40,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.84）
+
+`LocalServer.cs` 增加 **本地 REST API**：`Handle()` 在 OPTIONS 之后把 `/api`、`/api/*` 全部交给 `RestApi(s, method, path, query, headers, body)`。
+
+- 路由表 `RestRoutes[20]`：18 个资源端点 + `GET /api` 索引 + `GET /api/openapi.json`（OpenAPI 3.0.3，13 条 path）。
+- 鉴权同 MCP：`?t=` / `Authorization: Bearer` / `X-Zxt-Token` 对比 `McpToken`，不对 401；只读模式（`McpReadOnly`）下非 GET 一律 403。
+- 每个端点最终调用 `AppBridge(tool, argsJson)`，由页面 `window.ZxtApi.callSync(tool, args)` 执行——数据逻辑不在 C# 重复实现。`RestQ` 把 query/body 的参数按类型（串 / 整型 / 布尔）写进 args，未传的参数不写。
+- REST 专用工具：`get_task`（单条任务详情）、`list_events`（按日期展开日程，含重复日程，最多 61 天），在 `app/js/api.js` 里注册，不计入 MCP 的 15 个工具。
+- 状态码：坏 JSON 400；`AppBridge` 业务失败 400（错误文本以「找不到」开头→404）；方法对但路径不匹配→405；未知路径→404；页面无响应→503。
+- 响应头 `X-Zxt-Api: 1`、`X-Zxt-Version: 5.84`；每次调用 `AuditMcp("rest." + tool, ok, ms, err)` 写 `mcp-audit.jsonl`。
+- MCP `initialize` 的 `serverInfo.version` 同步为 `5.84`。
+
+验证：`%TEMP%\zxt-restlab\RestLab.cs`（反射创建 `LocalServer` + 假 `AppBridge` 走真 HTTP）34 项断言全过；网页层 `tests/api-rest.test.js` 14 项断言全过。
 
 ## 改了什么（5.83）
 

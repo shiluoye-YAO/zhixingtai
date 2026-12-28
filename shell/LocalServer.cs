@@ -29,6 +29,8 @@ internal class LocalServer
 
 	private static readonly object AuditLock = new object();
 
+	private const string ApiVersion = "5.84";
+
 	private static readonly string[] AllowedHosts = new string[21]
 	{
 		"ark.cn-beijing.volces.com", "maas-api.cn-huabei-1.xf-yun.com", "spark-api-open.xf-yun.com", "open.bigmodel.cn", "api.siliconflow.cn", "api.deepseek.com", "api.moonshot.cn", "dashscope.aliyuncs.com", "api.openai.com", "api.anthropic.com",
@@ -306,6 +308,12 @@ internal class LocalServer
 				if (text2 == "OPTIONS")
 				{
 					Write(s, 204, "No Content", "text/plain", new byte[0], null);
+					return;
+				}
+				if (text5 == "/api" || text5.StartsWith("/api/", StringComparison.Ordinal))
+				{
+					/* v5.84：通用本地 REST API（给脚本 / 快捷指令 / curl 用），路由见 RestApi */
+					RestApi(s, text2, text5, text6, dictionary, body);
 					return;
 				}
 				switch (text5)
@@ -1683,7 +1691,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.83\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.84\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}
@@ -1961,6 +1969,465 @@ internal class LocalServer
 		}
 		string s2 = "{\"items\":[" + string.Join(",", list.ToArray()) + "]}";
 		Write(s, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(s2), null);
+	}
+
+	/* ============ 通用本地 REST API（v5.84） ============
+	   给脚本、快捷指令、Python、curl 用的 JSON 接口：路由 → 页面里的 window.ZxtApi（和 MCP 工具同一套实现）。
+	   鉴权：和 MCP 共用一个令牌（?t= / Authorization: Bearer / X-Zxt-Token）；只监听 127.0.0.1；
+	   只读模式打开时只允许 GET；每次调用写 mcp-audit.jsonl（tool 记作 rest.<工具名>）。 */
+
+	private sealed class RestRoute
+	{
+		public string Method;
+
+		public string Path;
+
+		public string Tool;
+
+		public string Desc;
+
+		public RestRoute(string method, string path, string tool, string desc)
+		{
+			Method = method;
+			Path = path;
+			Tool = tool;
+			Desc = desc;
+		}
+	}
+
+	private static readonly RestRoute[] RestRoutes = new RestRoute[20]
+	{
+		new RestRoute("GET", "/api/today", "get_today", "读取今天的日程、未完成任务、未完成事项、习惯打卡和今天记账"),
+		new RestRoute("GET", "/api/week", "week_overview", "汇总从今天起 7 天的日程、截止任务和每天投入"),
+		new RestRoute("GET", "/api/stats", "get_stats", "最近 N 天（days=7–365，默认 30）的完成率、逾期、专注分钟、课程分布、习惯和收支"),
+		new RestRoute("GET", "/api/plan", "plan_day", "排期建议（horizon 排几天 1–30，max_minutes 每天可用分钟），只计算不写入"),
+		new RestRoute("GET", "/api/tasks", "list_tasks", "列任务：status=todo|doing|done|all（默认 todo）、course、due_before=YYYY-MM-DD、limit=1–200"),
+		new RestRoute("POST", "/api/tasks", "create_task", "新建任务（JSON：title 必填，est、due、dueTime、course、priority、prefer、after、repeat、repeatUntil、steps）"),
+		new RestRoute("GET", "/api/tasks/{id}", "get_task", "按 id 读取一条任务（含步骤、描述、番茄数、创建与完成时间）"),
+		new RestRoute("PATCH", "/api/tasks/{id}", "update_task", "修改任务，只改传进来的字段（title、due、dueTime、est、priority、course、status、repeat、repeatUntil）"),
+		new RestRoute("PUT", "/api/tasks/{id}", "update_task", "同 PATCH：修改任务，只改传进来的字段"),
+		new RestRoute("POST", "/api/tasks/{id}/complete", "complete_task", "把任务标记完成；重复任务自动生成下一条并清掉今天及以后的自动排期"),
+		new RestRoute("GET", "/api/events", "list_events", "按日期段列日程：from、to（YYYY-MM-DD，默认今天起 7 天，最多 61 天），重复日程逐日展开"),
+		new RestRoute("POST", "/api/events", "add_event", "新建日程（JSON：title 必填，date 默认今天，start/end HH:MM，place、type、note）"),
+		new RestRoute("GET", "/api/notes", "list_notes", "列事项：include_done=true 带上已完成、limit=1–200"),
+		new RestRoute("POST", "/api/notes", "add_note", "记一条事项（JSON：title 必填，content、due、priority）"),
+		new RestRoute("GET", "/api/habits", "list_habits", "列习惯、今天是否打卡和连续天数"),
+		new RestRoute("POST", "/api/habits/{id}/check", "check_habit", "给习惯打卡（JSON 可选：date=YYYY-MM-DD，默认今天）"),
+		new RestRoute("POST", "/api/money", "add_money", "记一笔收支（JSON：amount 必填且大于 0，type=out|in，category、note、date）"),
+		new RestRoute("GET", "/api/search", "search", "按关键词搜索：q（或 query）必填，scope=all|task|note|event，limit=1–100"),
+		new RestRoute("GET", "/api", "index", "接口清单（就是本文件）"),
+		new RestRoute("GET", "/api/openapi.json", "openapi", "OpenAPI 3.0 描述，可导入 Postman / Apifox")
+	};
+
+	private void RestApi(NetworkStream s, string method, string path, string query, Dictionary<string, string> headers, byte[] body)
+	{
+		string token = QueryValue(query, "t");
+		string headerVal;
+		if (string.IsNullOrEmpty(token) && headers.TryGetValue("Authorization", out headerVal) && !string.IsNullOrEmpty(headerVal) && headerVal.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+		{
+			token = headerVal.Substring(7).Trim();
+		}
+		if (string.IsNullOrEmpty(token) && headers.TryGetValue("X-Zxt-Token", out headerVal) && !string.IsNullOrEmpty(headerVal))
+		{
+			token = headerVal.Trim();
+		}
+		if (string.IsNullOrEmpty(token) || token != McpToken)
+		{
+			RestError(s, 401, "Unauthorized", "令牌不对：地址后加 ?t=<令牌>，或加请求头 Authorization: Bearer <令牌>。令牌在「设置 → AI 工具接入」的本地服务地址里");
+			return;
+		}
+		string sub = ((path.Length > 4) ? path.Substring(4).Trim('/') : "");
+		string[] seg;
+		if (sub.Length == 0)
+		{
+			seg = new string[0];
+		}
+		else
+		{
+			seg = sub.Split('/');
+			for (int i = 0; i < seg.Length; i++)
+			{
+				try
+				{
+					seg[i] = Uri.UnescapeDataString(seg[i]);
+				}
+				catch
+				{
+				}
+			}
+		}
+		string head = ((seg.Length > 0) ? seg[0] : "");
+		string id = ((seg.Length > 1) ? seg[1] : "");
+		bool isGet = method == "GET";
+		if (!isGet && McpReadOnly)
+		{
+			RestError(s, 403, "Forbidden", "只读模式已开启，这次没有改数据。要允许写入，在设置里关掉「只读模式」");
+			return;
+		}
+		if (head.Length == 0)
+		{
+			if (!isGet)
+			{
+				RestError(s, 405, "Method Not Allowed", "只支持 GET");
+				return;
+			}
+			RestRaw(s, 200, "OK", ApiIndexJson());
+			return;
+		}
+		if (head == "openapi.json" && seg.Length == 1)
+		{
+			if (!isGet)
+			{
+				RestError(s, 405, "Method Not Allowed", "只支持 GET");
+				return;
+			}
+			RestRaw(s, 200, "OK", ApiOpenApiJson());
+			return;
+		}
+		Dictionary<string, object> input = null;
+		if (body != null && body.Length > 0)
+		{
+			try
+			{
+				JavaScriptSerializer serBody = new JavaScriptSerializer();
+				serBody.MaxJsonLength = 16777216;
+				input = serBody.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(body));
+			}
+			catch
+			{
+				RestError(s, 400, "Bad Request", "请求体不是合法的 JSON 对象（要 {\"title\":\"…\"} 这种）");
+				return;
+			}
+		}
+		if (input == null)
+		{
+			input = new Dictionary<string, object>();
+		}
+		string tool = null;
+		Dictionary<string, object> args = null;
+		if (head == "today" && seg.Length == 1 && isGet)
+		{
+			tool = "get_today";
+			args = new Dictionary<string, object>();
+		}
+		else if (head == "week" && seg.Length == 1 && isGet)
+		{
+			tool = "week_overview";
+			args = new Dictionary<string, object>();
+		}
+		else if (head == "stats" && seg.Length == 1 && isGet)
+		{
+			tool = "get_stats";
+			args = new Dictionary<string, object>();
+			RestQ(args, query, "days", "days", 1);
+		}
+		else if (head == "plan" && seg.Length == 1 && isGet)
+		{
+			tool = "plan_day";
+			args = new Dictionary<string, object>();
+			RestQ(args, query, "horizon", "horizon", 1);
+			RestQ(args, query, "max_minutes", "max_minutes", 1);
+		}
+		else if (head == "search" && seg.Length == 1 && isGet)
+		{
+			tool = "search";
+			args = new Dictionary<string, object>();
+			RestQ(args, query, "q", "query", 0);
+			RestQ(args, query, "query", "query", 0);
+			RestQ(args, query, "scope", "scope", 0);
+			RestQ(args, query, "limit", "limit", 1);
+		}
+		else if (head == "tasks")
+		{
+			if (seg.Length == 1 && isGet)
+			{
+				tool = "list_tasks";
+				args = new Dictionary<string, object>();
+				RestQ(args, query, "status", "status", 0);
+				RestQ(args, query, "course", "course", 0);
+				RestQ(args, query, "due_before", "due_before", 0);
+				RestQ(args, query, "limit", "limit", 1);
+			}
+			else if (seg.Length == 1 && method == "POST")
+			{
+				tool = "create_task";
+				args = input;
+			}
+			else if (seg.Length == 2 && id.Length > 0 && isGet)
+			{
+				tool = "get_task";
+				args = new Dictionary<string, object>();
+				args["id"] = id;
+			}
+			else if (seg.Length == 2 && id.Length > 0 && (method == "PATCH" || method == "PUT"))
+			{
+				tool = "update_task";
+				args = input;
+				args["id"] = id;
+			}
+			else if (seg.Length == 3 && id.Length > 0 && seg[2] == "complete" && method == "POST")
+			{
+				tool = "complete_task";
+				args = new Dictionary<string, object>();
+				args["id"] = id;
+			}
+		}
+		else if (head == "events")
+		{
+			if (seg.Length == 1 && isGet)
+			{
+				tool = "list_events";
+				args = new Dictionary<string, object>();
+				RestQ(args, query, "from", "from", 0);
+				RestQ(args, query, "to", "to", 0);
+			}
+			else if (seg.Length == 1 && method == "POST")
+			{
+				tool = "add_event";
+				args = input;
+			}
+		}
+		else if (head == "notes")
+		{
+			if (seg.Length == 1 && isGet)
+			{
+				tool = "list_notes";
+				args = new Dictionary<string, object>();
+				RestQ(args, query, "include_done", "include_done", 2);
+				RestQ(args, query, "limit", "limit", 1);
+			}
+			else if (seg.Length == 1 && method == "POST")
+			{
+				tool = "add_note";
+				args = input;
+			}
+		}
+		else if (head == "habits")
+		{
+			if (seg.Length == 1 && isGet)
+			{
+				tool = "list_habits";
+				args = new Dictionary<string, object>();
+			}
+			else if (seg.Length == 3 && id.Length > 0 && seg[2] == "check" && method == "POST")
+			{
+				tool = "check_habit";
+				args = input;
+				args["id"] = id;
+				RestQ(args, query, "date", "date", 0);
+			}
+		}
+		else if (head == "money" && seg.Length == 1 && method == "POST")
+		{
+			tool = "add_money";
+			args = input;
+		}
+		if (tool == null)
+		{
+			bool pathKnown = false;
+			foreach (RestRoute rr in RestRoutes)
+			{
+				if (RestPathMatch(rr.Path, path))
+				{
+					pathKnown = true;
+					break;
+				}
+			}
+			if (pathKnown)
+			{
+				RestError(s, 405, "Method Not Allowed", "这个接口不支持 " + method + "：" + path + "。GET /api 看每个接口用什么方法");
+			}
+			else
+			{
+				RestError(s, 404, "Not Found", "没有这个接口：" + method + " " + path + "。GET /api 看全部接口");
+			}
+			return;
+		}
+		long t0 = Environment.TickCount;
+		string raw = ((AppBridge == null) ? null : AppBridge(tool, RestSer(args)));
+		int ms = (int)(Environment.TickCount - t0);
+		if (string.IsNullOrEmpty(raw))
+		{
+			AuditMcp("rest." + tool, ok: false, ms, "页面没有返回结果");
+			RestError(s, 503, "Service Unavailable", "知行台页面还没准备好：先把主窗口打开再试");
+			return;
+		}
+		bool ok = false;
+		string err = null;
+		string dataJson = "null";
+		try
+		{
+			JavaScriptSerializer serRes = new JavaScriptSerializer();
+			serRes.MaxJsonLength = 16777216;
+			Dictionary<string, object> res = serRes.Deserialize<Dictionary<string, object>>(raw);
+			if (res != null && res.ContainsKey("ok") && Convert.ToBoolean(res["ok"]))
+			{
+				ok = true;
+				if (res.ContainsKey("result"))
+				{
+					dataJson = serRes.Serialize(res["result"]);
+				}
+			}
+			else
+			{
+				err = ((res != null && res.ContainsKey("error")) ? Convert.ToString(res["error"]) : "调用失败");
+			}
+		}
+		catch
+		{
+			err = "知行台返回的内容不是合法 JSON";
+		}
+		AuditMcp("rest." + tool, ok, ms, ok ? null : err);
+		if (!ok)
+		{
+			bool notFound = err != null && err.StartsWith("找不到", StringComparison.Ordinal);
+			RestError(s, notFound ? 404 : 400, notFound ? "Not Found" : "Bad Request", err ?? "调用失败");
+			return;
+		}
+		RestRaw(s, 200, "OK", dataJson);
+	}
+
+	private static bool RestPathMatch(string pattern, string path)
+	{
+		string[] a = pattern.Split('/');
+		string[] b = path.TrimEnd('/').Split('/');
+		if (a.Length != b.Length)
+		{
+			return false;
+		}
+		for (int i = 0; i < a.Length; i++)
+		{
+			if (a[i].StartsWith("{") && a[i].EndsWith("}"))
+			{
+				continue;
+			}
+			if (!string.Equals(a[i], b[i], StringComparison.OrdinalIgnoreCase))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static void RestQ(Dictionary<string, object> args, string query, string qKey, string aKey, int kind)
+	{
+		string v = QueryValue(query, qKey);
+		if (v == null || v.Length == 0)
+		{
+			return;
+		}
+		if (kind == 1)
+		{
+			int n;
+			if (int.TryParse(v, out n))
+			{
+				args[aKey] = n;
+			}
+			return;
+		}
+		if (kind == 2)
+		{
+			string lower = v.Trim().ToLowerInvariant();
+			args[aKey] = lower == "1" || lower == "true" || lower == "yes" || lower == "on";
+			return;
+		}
+		args[aKey] = v;
+	}
+
+	private static string RestSer(Dictionary<string, object> args)
+	{
+		JavaScriptSerializer ser = new JavaScriptSerializer();
+		ser.MaxJsonLength = 16777216;
+		return ser.Serialize(args ?? new Dictionary<string, object>());
+	}
+
+	private static void RestRaw(NetworkStream s, int code, string status, string json)
+	{
+		Dictionary<string, string> extra = new Dictionary<string, string>();
+		extra["X-Zxt-Api"] = "1";
+		extra["X-Zxt-Version"] = ApiVersion;
+		Write(s, code, status, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json ?? "null"), extra);
+	}
+
+	private static void RestError(NetworkStream s, int code, string status, string message)
+	{
+		JavaScriptSerializer ser = new JavaScriptSerializer();
+		string json = "{\"ok\":false,\"error\":" + ser.Serialize(message ?? "") + "}";
+		Dictionary<string, string> extra = new Dictionary<string, string>();
+		extra["X-Zxt-Api"] = "1";
+		extra["X-Zxt-Version"] = ApiVersion;
+		Write(s, code, status, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), extra);
+	}
+
+	private string ApiIndexJson()
+	{
+		JavaScriptSerializer ser = new JavaScriptSerializer();
+		Dictionary<string, object> doc = new Dictionary<string, object>();
+		doc["name"] = "zhixingtai-rest";
+		doc["version"] = ApiVersion;
+		doc["auth"] = "令牌和 MCP 共用：?t=<令牌>，或请求头 Authorization: Bearer <令牌>，或 X-Zxt-Token: <令牌>";
+		doc["readOnly"] = McpReadOnly;
+		doc["docs"] = new Dictionary<string, object> { { "openapi", "/api/openapi.json" } };
+		doc["note"] = "成功直接返回数据 JSON；失败返回 HTTP 4xx/5xx + {\"ok\":false,\"error\":\"原因\"}。只监听 127.0.0.1。";
+		List<object> eps = new List<object>();
+		foreach (RestRoute r in RestRoutes)
+		{
+			Dictionary<string, object> e = new Dictionary<string, object>();
+			e["method"] = r.Method;
+			e["path"] = r.Path;
+			e["tool"] = r.Tool;
+			e["desc"] = r.Desc;
+			eps.Add(e);
+		}
+		doc["endpoints"] = eps;
+		return ser.Serialize(doc);
+	}
+
+	private string ApiOpenApiJson()
+	{
+		JavaScriptSerializer ser = new JavaScriptSerializer();
+		Dictionary<string, object> root = new Dictionary<string, object>();
+		root["openapi"] = "3.0.3";
+		Dictionary<string, object> info = new Dictionary<string, object>();
+		info["title"] = "知行台本地 REST API";
+		info["version"] = ApiVersion;
+		info["description"] = "知行台桌面版内置的本地接口，只监听 127.0.0.1。令牌与 MCP 相同：?t=<令牌>、Authorization: Bearer <令牌> 或 X-Zxt-Token: <令牌>。";
+		root["info"] = info;
+		List<object> servers = new List<object>();
+		servers.Add(new Dictionary<string, object> { { "url", "http://127.0.0.1:" + Port + "/api" } });
+		root["servers"] = servers;
+		Dictionary<string, object> schemes = new Dictionary<string, object>();
+		schemes["tokenQuery"] = new Dictionary<string, object> { { "type", "apiKey" }, { "in", "query" }, { "name", "t" } };
+		schemes["bearer"] = new Dictionary<string, object> { { "type", "http" }, { "scheme", "bearer" } };
+		root["components"] = new Dictionary<string, object> { { "securitySchemes", schemes } };
+		List<object> sec = new List<object>();
+		sec.Add(new Dictionary<string, object> { { "tokenQuery", new List<object>() } });
+		sec.Add(new Dictionary<string, object> { { "bearer", new List<object>() } });
+		root["security"] = sec;
+		Dictionary<string, object> paths = new Dictionary<string, object>();
+		foreach (RestRoute r in RestRoutes)
+		{
+			if (r.Tool == "index" || r.Tool == "openapi")
+			{
+				continue;
+			}
+			string p = r.Path.Substring(4);
+			if (!paths.ContainsKey(p))
+			{
+				paths[p] = new Dictionary<string, object>();
+			}
+			Dictionary<string, object> item = (Dictionary<string, object>)paths[p];
+			Dictionary<string, object> op = new Dictionary<string, object>();
+			op["operationId"] = r.Tool + "_" + r.Method.ToLowerInvariant();
+			op["summary"] = r.Desc;
+			Dictionary<string, object> responses = new Dictionary<string, object>();
+			responses["200"] = new Dictionary<string, object> { { "description", "成功，直接返回数据 JSON" } };
+			responses["400"] = new Dictionary<string, object> { { "description", "参数不对或处理失败：{\"ok\":false,\"error\":\"…\"}" } };
+			op["responses"] = responses;
+			item[r.Method.ToLowerInvariant()] = op;
+		}
+		root["paths"] = paths;
+		return ser.Serialize(root);
 	}
 
 	private static string QueryValue(string query, string key)

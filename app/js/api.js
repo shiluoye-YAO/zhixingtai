@@ -392,6 +392,36 @@
     return { query: q, scope: scope, total: results.length, counts: counts, results: results.slice(0, limit) };
   }
 
+  /* REST 专用（v5.84，不在 MCP 工具清单里）：按 id 取单条任务、按日期段列日程 */
+  function getTask(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const t = DB.state.tasks.find(x => x.id === id);
+    if (!t) throw new Error('找不到任务：' + id);
+    const v = taskView(t);
+    v.desc = t.desc || '';
+    v.created = t.created || null;
+    v.updatedAt = t.updatedAt || null;
+    v.doneAt = t.doneAt || null;
+    v.pomodoro = num(t.pomodoro, 0);
+    return v;
+  }
+
+  function listEvents(a) {
+    const from = isoDate(a.from);
+    let to = a.to ? dateOf(a.to) : '';
+    if (!to) to = U.addDays(from, 6);
+    if (to < from) to = from;
+    const span = Math.round((U.fromISO(to) - U.fromISO(from)) / 86400000);
+    const end = span > 60 ? U.addDays(from, 60) : to;
+    const events = [];
+    for (let d = from; d <= end; d = U.addDays(d, 1)) {
+      DB.eventsOn(d).forEach(x => { events.push(Object.assign(eventView(x.ev), { date: d, series: !!x.series })); });
+    }
+    events.sort((x, y) => String(x.date).localeCompare(String(y.date)) || String(x.start).localeCompare(String(y.start)));
+    return { from: from, to: end, total: events.length, events: events };
+  }
+
   const handlers = {
     get_today: getToday,
     list_tasks: listTasks,
@@ -407,7 +437,9 @@
     add_money: addMoney,
     week_overview: weekOverview,
     get_stats: getStats,
-    search: search
+    search: search,
+    get_task: getTask,
+    list_events: listEvents
   };
 
   function callSync(name, args) {
