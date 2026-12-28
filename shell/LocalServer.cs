@@ -29,7 +29,7 @@ internal class LocalServer
 
 	private static readonly object AuditLock = new object();
 
-	private const string ApiVersion = "5.84";
+	private const string ApiVersion = "5.85";
 
 	private static readonly string[] AllowedHosts = new string[21]
 	{
@@ -1691,7 +1691,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.84\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.85\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}
@@ -1995,7 +1995,7 @@ internal class LocalServer
 		}
 	}
 
-	private static readonly RestRoute[] RestRoutes = new RestRoute[20]
+	private static readonly RestRoute[] RestRoutes = new RestRoute[27]
 	{
 		new RestRoute("GET", "/api/today", "get_today", "读取今天的日程、未完成任务、未完成事项、习惯打卡和今天记账"),
 		new RestRoute("GET", "/api/week", "week_overview", "汇总从今天起 7 天的日程、截止任务和每天投入"),
@@ -2007,13 +2007,20 @@ internal class LocalServer
 		new RestRoute("PATCH", "/api/tasks/{id}", "update_task", "修改任务，只改传进来的字段（title、due、dueTime、est、priority、course、status、repeat、repeatUntil）"),
 		new RestRoute("PUT", "/api/tasks/{id}", "update_task", "同 PATCH：修改任务，只改传进来的字段"),
 		new RestRoute("POST", "/api/tasks/{id}/complete", "complete_task", "把任务标记完成；重复任务自动生成下一条并清掉今天及以后的自动排期"),
+		new RestRoute("DELETE", "/api/tasks/{id}", "delete_task", "删除任务（移进回收站，可恢复）"),
 		new RestRoute("GET", "/api/events", "list_events", "按日期段列日程：from、to（YYYY-MM-DD，默认今天起 7 天，最多 61 天），重复日程逐日展开"),
 		new RestRoute("POST", "/api/events", "add_event", "新建日程（JSON：title 必填，date 默认今天，start/end HH:MM，place、type、note）"),
+		new RestRoute("DELETE", "/api/events/{id}", "delete_event", "删除日程（移进回收站，可恢复）"),
 		new RestRoute("GET", "/api/notes", "list_notes", "列事项：include_done=true 带上已完成、limit=1–200"),
 		new RestRoute("POST", "/api/notes", "add_note", "记一条事项（JSON：title 必填，content、due、priority）"),
+		new RestRoute("PATCH", "/api/notes/{id}", "update_note", "修改事项，只改传进来的字段（title、content、due、priority、pinned、done、tags）"),
+		new RestRoute("DELETE", "/api/notes/{id}", "delete_note", "删除事项（移进回收站，可恢复）"),
 		new RestRoute("GET", "/api/habits", "list_habits", "列习惯、今天是否打卡和连续天数"),
 		new RestRoute("POST", "/api/habits/{id}/check", "check_habit", "给习惯打卡（JSON 可选：date=YYYY-MM-DD，默认今天）"),
+		new RestRoute("POST", "/api/habits/{id}/uncheck", "uncheck_habit", "取消某个习惯某天的打卡（默认今天）"),
+		new RestRoute("GET", "/api/money", "money_month", "某月收支：month=YYYY-MM（默认本月），返回合计、分类汇总和明细"),
 		new RestRoute("POST", "/api/money", "add_money", "记一笔收支（JSON：amount 必填且大于 0，type=out|in，category、note、date）"),
+		new RestRoute("GET", "/api/countdowns", "list_countdowns", "列倒数日（含下一次日期与剩余天数）"),
 		new RestRoute("GET", "/api/search", "search", "按关键词搜索：q（或 query）必填，scope=all|task|note|event，limit=1–100"),
 		new RestRoute("GET", "/api", "index", "接口清单（就是本文件）"),
 		new RestRoute("GET", "/api/openapi.json", "openapi", "OpenAPI 3.0 描述，可导入 Postman / Apifox")
@@ -2171,6 +2178,12 @@ internal class LocalServer
 				args = new Dictionary<string, object>();
 				args["id"] = id;
 			}
+			else if (seg.Length == 2 && id.Length > 0 && method == "DELETE")
+			{
+				tool = "delete_task";
+				args = new Dictionary<string, object>();
+				args["id"] = id;
+			}
 		}
 		else if (head == "events")
 		{
@@ -2185,6 +2198,12 @@ internal class LocalServer
 			{
 				tool = "add_event";
 				args = input;
+			}
+			else if (seg.Length == 2 && id.Length > 0 && method == "DELETE")
+			{
+				tool = "delete_event";
+				args = new Dictionary<string, object>();
+				args["id"] = id;
 			}
 		}
 		else if (head == "notes")
@@ -2201,6 +2220,18 @@ internal class LocalServer
 				tool = "add_note";
 				args = input;
 			}
+			else if (seg.Length == 2 && id.Length > 0 && method == "PATCH")
+			{
+				tool = "update_note";
+				args = input;
+				args["id"] = id;
+			}
+			else if (seg.Length == 2 && id.Length > 0 && method == "DELETE")
+			{
+				tool = "delete_note";
+				args = new Dictionary<string, object>();
+				args["id"] = id;
+			}
 		}
 		else if (head == "habits")
 		{
@@ -2216,11 +2247,32 @@ internal class LocalServer
 				args["id"] = id;
 				RestQ(args, query, "date", "date", 0);
 			}
+			else if (seg.Length == 3 && id.Length > 0 && seg[2] == "uncheck" && method == "POST")
+			{
+				tool = "uncheck_habit";
+				args = input;
+				args["id"] = id;
+				RestQ(args, query, "date", "date", 0);
+			}
 		}
-		else if (head == "money" && seg.Length == 1 && method == "POST")
+		else if (head == "money")
 		{
-			tool = "add_money";
-			args = input;
+			if (seg.Length == 1 && isGet)
+			{
+				tool = "money_month";
+				args = new Dictionary<string, object>();
+				RestQ(args, query, "month", "month", 0);
+			}
+			else if (seg.Length == 1 && method == "POST")
+			{
+				tool = "add_money";
+				args = input;
+			}
+		}
+		else if (head == "countdowns" && seg.Length == 1 && isGet)
+		{
+			tool = "list_countdowns";
+			args = new Dictionary<string, object>();
 		}
 		if (tool == null)
 		{

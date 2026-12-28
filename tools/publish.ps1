@@ -69,6 +69,22 @@ if ($missing -or $dstCount -lt $srcCount) {
 }
 
 Say "校验通过：源码 $srcCount 个文件，目标 $dstCount 个文件"
+
+# 4. 顺手把命令行工具 zxt 带到安装目录（失败不影响发布）
+try {
+  $installRoot = Split-Path -Parent $Target
+  $cliSrc = Join-Path $root 'tools\zxt.ps1'
+  $cmdSrc = Join-Path $root 'zxt.cmd'
+  if ((Test-Path -LiteralPath $cliSrc) -and (Test-Path -LiteralPath $cmdSrc)) {
+    $cliDir = Join-Path $installRoot 'tools'
+    New-Item -ItemType Directory -Force -Path $cliDir | Out-Null
+    Copy-Item -LiteralPath $cliSrc -Destination (Join-Path $cliDir 'zxt.ps1') -Force
+    Copy-Item -LiteralPath $cmdSrc -Destination (Join-Path $installRoot 'zxt.cmd') -Force
+    Say "命令行工具已更新：$(Join-Path $installRoot 'zxt.cmd')"
+  }
+} catch {
+  Say "命令行工具没复制成功（不影响网页层）：$($_.Exception.Message)"
+}
 Say "发布成功。打开（或重启）知行台即可看到改动。"
 "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  OK  $zip  $srcCount files" | Add-Content -LiteralPath $log -Encoding utf8
 exit 0

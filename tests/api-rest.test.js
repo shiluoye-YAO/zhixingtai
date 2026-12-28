@@ -1,4 +1,4 @@
-/* 本地 API 的 REST 专用处理（get_task / list_events）：node tests/api-rest.test.js
+/* 本地 API 的 REST 专用处理（get_task / list_events 及 v5.85 的增删改）：node tests/api-rest.test.js
    把 app/js/api.js 放进最小替身环境里跑：只替换 U / DB 两个全局，window 给一个空对象。 */
 const fs = require('fs');
 const path = require('path');
@@ -26,20 +26,27 @@ const U = {
 };
 
 const state = {
+  settings: { moneyBudget: 1500 },
   tasks: [
     { id: 'tk_1', title: '写实验报告', course: '数据结构', status: 'todo', due: '2026-12-31', est: 90, priority: 0,
       steps: [{ title: '查资料', t: '查资料', done: true }, { title: '写正文', t: '写正文', done: false }],
       desc: '3000 字', created: 1700000000000, updatedAt: 1700000001000, pomodoro: 2 },
     { id: 'tk_2', title: '背单词', course: '英语', status: 'done', due: '2026-12-28', est: 30, doneAt: 1700000002000 }
   ],
-  notes: [],
+  notes: [
+    { id: 'nt_1', title: '借书', content: '图书馆', due: '', priority: 1, done: false, pinned: false, tags: ['书单'] }
+  ],
   events: [
     { id: 'ev_1', title: '组会', date: '2026-12-30', start: '14:00', end: '16:00', place: '3 教', type: '会议' },
     { id: 'ev_rep', title: '英语角', date: '2026-12-24', start: '19:00', end: '20:00', repeat: { weekly: true } }
   ],
-  habits: [],
-  money: []
+  habits: [{ id: 'hb_1', name: '早起', icon: '🌅', target: 7 }],
+  counts: {},
+  money: [],
+  countdowns: [{ id: 'cd_1', title: '期末考试', date: '2027-01-10', yearly: false, icon: '📌' }]
 };
+
+const checks = { hb_1: { '2026-12-29': 1 } };
 
 const DB = {
   state,
@@ -52,13 +59,30 @@ const DB = {
     }
     return out;
   },
-  isChecked: () => false,
-  habitStreak: () => 0,
-  toggleCheck: () => { },
+  isChecked: (id, iso) => !!(checks[id] && checks[id][iso || '2026-12-29']),
+  habitStreak: () => 3,
+  toggleCheck: (id, iso) => {
+    checks[id] = checks[id] || {};
+    if (checks[id][iso]) delete checks[id][iso]; else checks[id][iso] = 1;
+  },
   addTask: (o) => { const t = Object.assign({ id: U.uid('tk'), steps: [] }, o); state.tasks.unshift(t); return t; },
   addEvent: (o) => { const e = Object.assign({ id: U.uid('ev') }, o); state.events.push(e); return e; },
   addNote: (o) => { const n = Object.assign({ id: U.uid('nt') }, o); state.notes.push(n); return n; },
-  addMoney: (o) => Object.assign({ id: U.uid('m') }, o),
+  updateNote: (id, patch) => { const i = state.notes.findIndex(n => n.id === id); if (i >= 0) state.notes[i] = Object.assign({}, state.notes[i], patch); },
+  deleteNote: (id) => { state.notes = state.notes.filter(n => n.id !== id); },
+  deleteTask: (id) => { state.tasks = state.tasks.filter(t => t.id !== id); },
+  deleteEvent: (id) => { state.events = state.events.filter(e => e.id !== id); },
+  addMoney: (o) => { const m = Object.assign({ id: U.uid('mn') }, o); state.money.unshift(m); return m; },
+  moneyMonth: (ym) => {
+    const list = state.money.filter(m => String(m.date || '').slice(0, 7) === ym);
+    const out = list.filter(m => m.type !== 'in').reduce((s, m) => s + Number(m.amount || 0), 0);
+    const inn = list.filter(m => m.type === 'in').reduce((s, m) => s + Number(m.amount || 0), 0);
+    const byCat = {};
+    list.filter(m => m.type !== 'in').forEach(m => { byCat[m.cat || '其他'] = (byCat[m.cat || '其他'] || 0) + Number(m.amount || 0); });
+    const cats = Object.keys(byCat).map(k => ({ cat: k, sum: byCat[k] })).sort((a, b) => b.sum - a.sum);
+    return { list, out, in: inn, cats };
+  },
+  countdownList: () => state.countdowns.map(c => Object.assign({}, c, { nextDate: c.date, days: 12 })),
   updateTask: (id, patch) => { const i = state.tasks.findIndex(t => t.id === id); if (i >= 0) state.tasks[i] = Object.assign({}, state.tasks[i], patch); }
 };
 
@@ -102,5 +126,64 @@ const cr = ZxtApi.callSync('create_task', { title: '新任务', est: 45, due: '2
 ok(cr.ok === true && cr.result.id, 'create_task 正常');
 const got = ZxtApi.callSync('get_task', { id: cr.result.id });
 ok(got.ok === true && got.result.title === '新任务' && got.result.est === 45 && got.result.due === '2027-01-05', '新建后能按 id 取回同一条');
+
+/* ==== v5.85：delete_task ==== */
+r = ZxtApi.callSync('delete_task', { id: 'tk_2' });
+ok(r.ok === true && r.result.deleted === true && r.result.title === '背单词', 'delete_task 正常返回 deleted');
+r = ZxtApi.callSync('get_task', { id: 'tk_2' });
+ok(r.ok === false && /找不到任务/.test(r.error), 'delete_task 之后 get_task 找不到');
+r = ZxtApi.callSync('delete_task', { id: 'tk_2' });
+ok(r.ok === false && /找不到任务/.test(r.error), 'delete_task 不存在报找不到任务');
+r = ZxtApi.callSync('delete_task', {});
+ok(r.ok === false && /id 不能为空/.test(r.error), 'delete_task 缺 id 报错');
+
+/* ==== v5.85：update_note ==== */
+r = ZxtApi.callSync('update_note', { id: 'nt_1', done: true });
+ok(r.ok === true && r.result.done === true && r.result.title === '借书', 'update_note 只改 done，其余不动');
+r = ZxtApi.callSync('update_note', { id: 'nt_1', title: ' 还书 ', due: '2027-01-03', priority: 2, pinned: true, tags: '考试, 重要' });
+ok(r.ok === true && r.result.title === '还书' && r.result.due === '2027-01-03' && r.result.priority === 2 && r.result.pinned === true && r.result.tags.join('|') === '考试|重要', 'update_note 多字段一起改（tags 支持逗号串）');
+r = ZxtApi.callSync('update_note', { id: 'nt_1', done: 'false' });
+ok(r.ok === true && r.result.done === false, "update_note done='false' 字符串也能识别成 false");
+r = ZxtApi.callSync('update_note', { id: 'nt_1', title: '   ' });
+ok(r.ok === false && /title 不能为空/.test(r.error), 'update_note 把标题改空会被拒');
+r = ZxtApi.callSync('update_note', { id: 'nt_nope', title: 'x' });
+ok(r.ok === false && /找不到事项/.test(r.error), 'update_note 找不到事项');
+r = ZxtApi.callSync('list_notes', { include_done: true });
+ok(r.ok === true && r.result.notes.some(n => n.id === 'nt_1' && n.title === '还书'), 'update_note 后 list_notes 能看到新标题');
+
+/* ==== v5.85：delete_note / delete_event ==== */
+r = ZxtApi.callSync('delete_note', { id: 'nt_1' });
+ok(r.ok === true && r.result.deleted === true, 'delete_note 正常');
+r = ZxtApi.callSync('delete_note', { id: 'nt_1' });
+ok(r.ok === false && /找不到事项/.test(r.error), 'delete_note 不存在报找不到事项');
+r = ZxtApi.callSync('delete_event', { id: 'ev_1' });
+ok(r.ok === true && r.result.deleted === true && r.result.title === '组会', 'delete_event 正常');
+r = ZxtApi.callSync('delete_event', { id: 'ev_1' });
+ok(r.ok === false && /找不到日程/.test(r.error), 'delete_event 不存在报找不到日程');
+
+/* ==== v5.85：list_countdowns ==== */
+r = ZxtApi.callSync('list_countdowns', {});
+ok(r.ok === true && r.result.total === 1 && r.result.countdowns[0].title === '期末考试' && r.result.countdowns[0].days === 12, 'list_countdowns 带 nextDate/days');
+
+/* ==== v5.85：money_month ==== */
+r = ZxtApi.callSync('add_money', { amount: 12.5, type: 'out', category: '餐饮' });
+ok(r.ok === true, 'add_money 正常');
+ZxtApi.callSync('add_money', { amount: 1000, type: 'in', category: '生活费', date: '2026-12-01' });
+r = ZxtApi.callSync('money_month', {});
+ok(r.ok === true && r.result.month === '2026-12' && r.result.count === 2 && r.result.out === 12.5 && r.result.in === 1000 && r.result.net === 987.5 && r.result.budget === 1500, 'money_month 默认本月，合计/净额/预算正确');
+ok(r.result.cats.length === 1 && r.result.cats[0].cat === '餐饮' && r.result.cats[0].sum === 12.5, 'money_month 分类汇总正确');
+ok(r.result.items.length === 2 && r.result.items.some(x => x.category === '餐饮' && x.type === 'out') && r.result.items.some(x => x.type === 'in' && x.category === '生活费'), 'money_month 明细带类型与分类');
+r = ZxtApi.callSync('money_month', { month: '2026-11' });
+ok(r.ok === true && r.result.month === '2026-11' && r.result.count === 0 && r.result.out === 0, 'money_month 指定月份没记录时为 0');
+r = ZxtApi.callSync('money_month', { month: 'not-a-month' });
+ok(r.ok === true && r.result.month === '2026-12', 'money_month 月份格式不对回退本月');
+
+/* ==== v5.85：uncheck_habit ==== */
+r = ZxtApi.callSync('uncheck_habit', { id: 'hb_1' });
+ok(r.ok === true && r.result.checked === false, 'uncheck_habit 取消今天打卡');
+r = ZxtApi.callSync('check_habit', { id: 'hb_1' });
+ok(r.ok === true && r.result.checked === true, 'check_habit 再打卡');
+r = ZxtApi.callSync('uncheck_habit', { id: 'hb_nope' });
+ok(r.ok === false && /找不到习惯/.test(r.error), 'uncheck_habit 找不到习惯');
 
 console.log('本地 API（REST 支撑）测试全部通过（' + pass + ' 项断言）');

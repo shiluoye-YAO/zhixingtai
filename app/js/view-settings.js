@@ -449,7 +449,7 @@ const ViewSettings = {
             ${window.ZXT_MCP_STDIO ? '<button class="btn btn-sm" id="aitCopyStdio" title="Claude Desktop 这类只支持命令启动的客户端用这个">复制 stdio 配置</button>' : ''}
             <button class="btn btn-sm" id="aitTestMcp">测一下</button>
           </div>
-          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词，另有 20 个 REST 接口。</p>
+          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词，另有 27 个 REST 接口。</p>
           <label class="mcp-ro"><input type="checkbox" id="mcpReadOnly"> <span>只读模式：AI 只能看，不能改</span><em>默认关</em></label>
           <div class="mcp-audit" id="mcpAudit">最近调用：读取中…</div>
           ${restAddr ? `<div class="mcp-rest">
@@ -488,7 +488,7 @@ const ViewSettings = {
               box.innerHTML = '最近调用：' + rows.map(x => {
                 const d = new Date(Number(x.t) || 0);
                 const hm = isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-                const label = toolName[x.tool] || x.tool || '未知工具';
+                const label = toolName[x.tool] || (String(x.tool || '').indexOf('rest.') === 0 ? 'REST·' + String(x.tool).slice(5) : x.tool) || '未知工具';
                 return `<b title="${U.esc(x.tool || '')}">${U.esc(label)}</b> ${U.esc(hm)} · ${x.ok ? '成功' : '失败'}`;
               }).join('　｜　');
             } catch (_) { box.textContent = '最近调用：读取失败，不影响 MCP 使用。'; }
@@ -547,6 +547,12 @@ const ViewSettings = {
               'GET    /search?q=作业&scope=all&limit=30   搜索（scope=all|task|note|event）',
               'GET    /plan?horizon=1                排期建议（只算不写）',
               'GET    /api                           接口清单　　GET /api/openapi.json　OpenAPI 3 描述',
+              '',
+              'DELETE /tasks/{id}                    删任务（进回收站）　　DELETE /events/{id}    删日程',
+              'PATCH  /notes/{id}                    改事项 {"done":true} 或 {"title":"…","pinned":true,"tags":["考试"]}　　DELETE /notes/{id} 删事项',
+              'POST   /habits/{id}/uncheck           取消打卡 {"date":"2026-12-29"}',
+              'GET    /money?month=2026-12             月度收支（默认本月，含分类汇总和明细）',
+              'GET    /countdowns                    倒数日（含下一次日期和剩余天数）',
               '',
               'curl 例子（cmd.exe 里跑）：',
               'curl.exe "' + rBase + '/today?t=' + rTok + '"',

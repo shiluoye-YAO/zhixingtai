@@ -16,6 +16,14 @@
     return (m == null || !isFinite(m) || m < 0 || m > 1439) ? def : U.toTime(m);
   };
   const priority = (v) => { const n = num(v, 1); return n <= 0 ? 0 : n >= 2 ? 2 : 1; };
+  const boolOf = (v, def) => {
+    if (v == null) return def;
+    if (typeof v === 'boolean') return v;
+    const s = String(v).trim().toLowerCase();
+    if (s === '1' || s === 'true' || s === 'yes' || s === 'on') return true;
+    if (s === '0' || s === 'false' || s === 'no' || s === 'off' || s === '') return false;
+    return !!v;
+  };
   const REPEATS = ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly'];
   const repeatOf = (v) => { const s = str(v); return REPEATS.indexOf(s) >= 0 ? s : ''; };
   const dateOf = (v) => {
@@ -422,6 +430,90 @@
     return { from: from, to: end, total: events.length, events: events };
   }
 
+  /* REST 专用（v5.85，不在 MCP 工具清单里）：删除任务/日程/事项、改事项、倒数日、月度收支、撤销打卡 */
+  function deleteTask(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const t = DB.state.tasks.find(x => x.id === id);
+    if (!t) throw new Error('找不到任务：' + id);
+    DB.deleteTask(id);
+    afterWrite();
+    return { id: id, title: t.title, deleted: true };
+  }
+
+  function deleteEvent(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const ev = DB.state.events.find(x => x.id === id);
+    if (!ev) throw new Error('找不到日程：' + id);
+    DB.deleteEvent(id);
+    afterWrite();
+    return { id: id, title: ev.title, deleted: true };
+  }
+
+  function updateNote(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const n = DB.state.notes.find(x => x.id === id);
+    if (!n) throw new Error('找不到事项：' + id);
+    const patch = {};
+    if (a.title != null) { const t = str(a.title).trim(); if (!t) throw new Error('title 不能为空'); patch.title = t; }
+    if (a.content != null) patch.content = str(a.content);
+    if (a.due != null) patch.due = dateOf(a.due);
+    if (a.priority != null) patch.priority = priority(a.priority);
+    if (a.done != null) patch.done = boolOf(a.done, false);
+    if (a.pinned != null) patch.pinned = boolOf(a.pinned, false);
+    if (a.tags != null) patch.tags = (Array.isArray(a.tags) ? a.tags.map(s => str(s).trim()) : str(a.tags).split(/[,，\s]+/)).filter(Boolean).slice(0, 12);
+    DB.updateNote(id, patch);
+    afterWrite();
+    return noteView(DB.state.notes.find(x => x.id === id));
+  }
+
+  function deleteNote(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const n = DB.state.notes.find(x => x.id === id);
+    if (!n) throw new Error('找不到事项：' + id);
+    DB.deleteNote(id);
+    afterWrite();
+    return { id: id, title: n.title, deleted: true };
+  }
+
+  function listCountdowns() {
+    const rows = (typeof DB.countdownList === 'function') ? DB.countdownList() : [];
+    const list = (rows || []).map(c => ({
+      id: c.id, title: c.title, date: c.date || '', nextDate: c.nextDate || c.date || '',
+      days: c.days == null ? null : c.days, yearly: !!c.yearly, icon: c.icon || '📌', note: c.note || ''
+    }));
+    return { date: U.todayISO(), total: list.length, countdowns: list };
+  }
+
+  function moneyMonth(a) {
+    let ym = str(a.month).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(ym)) ym = U.todayISO().slice(0, 7);
+    const r = (typeof DB.moneyMonth === 'function') ? DB.moneyMonth(ym) : { list: [], out: 0, in: 0, cats: [] };
+    const budget = num(DB.state.settings && DB.state.settings.moneyBudget, 0);
+    const list = r.list || [];
+    return {
+      month: ym, out: Math.round(num(r.out, 0) * 100) / 100, in: Math.round(num(r.in, 0) * 100) / 100,
+      net: Math.round((num(r.in, 0) - num(r.out, 0)) * 100) / 100,
+      budget: budget, count: list.length,
+      cats: (r.cats || []).map(c => ({ cat: c.cat, sum: Math.round(num(c.sum, 0) * 100) / 100 })),
+      items: list.slice(0, 100).map(m => ({ id: m.id, date: m.date || '', type: m.type === 'in' ? 'in' : 'out', amount: num(m.amount, 0), category: m.cat || m.category || '其他', note: m.note || '' }))
+    };
+  }
+
+  function uncheckHabit(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const h = (DB.state.habits || []).find(x => x.id === id);
+    if (!h) throw new Error('找不到习惯：' + id);
+    const iso = isoDate(a.date);
+    if (DB.isChecked(id, iso)) DB.toggleCheck(id, iso);
+    afterWrite();
+    return habitView(h, iso);
+  }
+
   const handlers = {
     get_today: getToday,
     list_tasks: listTasks,
@@ -439,7 +531,14 @@
     get_stats: getStats,
     search: search,
     get_task: getTask,
-    list_events: listEvents
+    list_events: listEvents,
+    delete_task: deleteTask,
+    delete_event: deleteEvent,
+    update_note: updateNote,
+    delete_note: deleteNote,
+    list_countdowns: listCountdowns,
+    money_month: moneyMonth,
+    uncheck_habit: uncheckHabit
   };
 
   function callSync(name, args) {

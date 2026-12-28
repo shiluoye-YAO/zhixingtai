@@ -92,6 +92,10 @@
       ok('REST 列日程可用', evn && evn.ok === true && Array.isArray(evn.result.events) && evn.result.from === U.todayISO(), evn && evn.result && evn.result.total + ' 条');
       const gt1 = window.ZxtApi ? ZxtApi.callSync('get_task', { id: '__no_such_task__' }) : null;
       ok('REST 取单条任务', gt1 && gt1.ok === false && /找不到任务/.test(gt1.error || ''), gt1 && gt1.error);
+      const mm1 = window.ZxtApi ? ZxtApi.callSync('money_month', {}) : null;
+      ok('REST 月度收支可用', mm1 && mm1.ok === true && /^\d{4}-\d{2}$/.test((mm1.result && mm1.result.month) || '') && typeof (mm1.result && mm1.result.out) === 'number', mm1 && mm1.result && mm1.result.month + ' 支出 ' + mm1.result.out);
+      const dt1 = window.ZxtApi ? ZxtApi.callSync('delete_task', { id: '__no_such_task__' }) : null;
+      ok('REST 删除任务能识别不存在', dt1 && dt1.ok === false && /找不到任务/.test(dt1.error || ''), dt1 && dt1.error);
       ok('MCP 地址已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_URL, window.ZXT_MCP_URL || '网页版不提供');
       ok('MCP 审计已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_AUDIT, window.ZXT_MCP_AUDIT ? '已开启' : '网页版不提供');
       ok('MCP 只读配置已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_CONFIG, window.ZXT_MCP_CONFIG ? '已开启' : '网页版不提供');
