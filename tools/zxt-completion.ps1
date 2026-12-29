@@ -1,9 +1,9 @@
 ﻿# 知行台 zxt 的 PowerShell 参数补全（Windows PowerShell 5.1 与 PowerShell 7+ 通用）
 # 由 tools\publish.ps1 复制到安装目录，并在 $PROFILE 里加一段受保护的 dot-source；也可以手动 . 这个文件临时启用。
 # 想关掉：删掉 $PROFILE 里 # >>> zxt 命令补全（知行台）>>> 到 # <<< zxt 命令补全（知行台）<<< 之间的内容。
-# 支持：子命令、各命令的 --参数、枚举参数的值、日期参数（今天 / 明天 / 后天）、api 的方法名。
+# 支持：子命令、各命令的 --参数、枚举参数的值、日期参数（今天 / 明天 / 后天）、api 的方法名；v5.88 起含 watch / import / export。
 
-$script:ZxtC = @('today', 'week', 'ls', 'add', 'edit', 'done', 'rm', 'search', 'events', 'event', 'ev', 'notes', 'note', 'habits', 'habit', 'check', 'uncheck', 'money', 'pay', 'spend', 'earn', 'countdowns', 'cd', 'plan', 'stats', 'api', 'completion', 'help')
+$script:ZxtC = @('today', 'week', 'ls', 'add', 'edit', 'done', 'rm', 'search', 'events', 'event', 'ev', 'notes', 'note', 'habits', 'habit', 'check', 'uncheck', 'money', 'pay', 'spend', 'earn', 'countdowns', 'cd', 'plan', 'stats', 'watch', 'export', 'import', 'api', 'completion', 'help')
 
 $script:ZxtFlags = @{
   'ls'         = @('--status', '--course', '--due-before', '--due-after', '--priority', '--overdue', '--due-within', '--no-due', '--q', '--sort', '--limit')
@@ -30,6 +30,9 @@ $script:ZxtFlags = @{
   'habit.edit' = @('--name', '--icon', '--target', '--remind')
   'cd.add'     = @('--date', '--icon', '--note', '--yearly', '--lunar')
   'cd.edit'    = @('--title', '--date', '--icon', '--note', '--yearly', '--lunar')
+  'watch'      = @('--interval', '--count', '--no-clear')
+  'export'     = @('--json', '--out', '--from', '--to')
+  'import'     = @('--dry-run', '--force', '--source')
 }
 
 $script:ZxtSubs = @{
@@ -48,6 +51,7 @@ $script:ZxtVals = @{
   '--yearly'   = @('1', '0')
   '--lunar'    = @('1', '0')
   '--target'   = @('7', '5', '3', '1')
+  '--source'   = @('json', 'csv')
 }
 
 $script:ZxtDates = @('--due', '--date', '--from', '--to', '--until', '--due-before', '--due-after')

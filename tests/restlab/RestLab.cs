@@ -177,7 +177,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.87") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.88") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -376,7 +376,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.87\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.87，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.88\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.88，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);

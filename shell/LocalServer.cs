@@ -29,7 +29,7 @@ internal class LocalServer
 
 	private static readonly object AuditLock = new object();
 
-	private const string ApiVersion = "5.87";
+	private const string ApiVersion = "5.88";
 
 	/* v5.87：/api 与 /mcp 的请求体上限（4 MB）；超过直接 413，不去分配超大缓冲区 */
 	private const int MaxApiBody = 4194304;
@@ -1717,7 +1717,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.87\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.88\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}

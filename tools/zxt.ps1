@@ -1,4 +1,4 @@
-﻿# 知行台命令行 zxt —— 在终端里直接用知行台（v5.85 起，v5.86 扩充）
+﻿# 知行台命令行 zxt —— 在终端里直接用知行台（v5.85 起，v5.86 扩充，v5.88 加 watch / import / export）
 # 走的是桌面版内置的本地 REST API（只监听 127.0.0.1），和界面、MCP、AI 用的是同一份数据、同一个令牌。
 # 地址和令牌自动从 %LOCALAPPDATA%\Zhixingtai\mcp-url.txt 读（知行台启动时写入，换端口不用改），
 # 也可以用环境变量 ZXT_URL 覆盖（形如 http://127.0.0.1:8787/mcp?t=<令牌>）。
@@ -42,6 +42,13 @@ function Show-Help {
   api [方法] <路径> [JSON|@文件|-]          直接调 REST，例如：zxt api GET /tasks?status=todo
                                            带请求体时 JSON 里的引号容易被终端吃掉，推荐写进文件：zxt api POST /notes @body.json
                                            （也可用 - 表示从标准输入读）
+  watch [--interval 秒] [--count N] [--no-clear]
+                                           实时看板：每 N 秒（默认 15）刷新「今天总览 + 未完成任务」，Ctrl+C 退出；
+                                           --count N 刷 N 次就退出（脚本 / 测试用），--no-clear 不切清屏
+  export [--json] [--out 文件] [--from 日期] [--to 日期]
+                                           导出数据快照：任务（含已完成）/ 事项（含已完成）/ 日程 / 习惯 / 倒数日 / 本月收支 / 最近 30 天统计；
+                                           --json 输出一份 JSON（配 --out 写 UTF-8 无 BOM 文件，绕开 PowerShell 重定向的编码坑）；
+                                           日程默认导出今天前 30 天到后 60 天，可用 --from / --to 改
   completion                               看 PowerShell 补全怎么装、怎么开
 
 写：
@@ -73,6 +80,9 @@ function Show-Help {
   cd rm <id>                                删除倒数日
   pay <金额> [--cat 分类] [--note 备注] [--date 日期]     记一笔支出
   earn <金额> [--cat 分类] [--note 备注] [--date 日期]    记一笔收入
+  import <文件> [--dry-run] [--force] [--source json|csv]
+                                           批量建任务：吃 export --json 导出的文件，或 CSV（表头：标题,截止,时间,预估,优先级,课程,描述,步骤,链接,重复）；
+                                           同名任务默认跳过（--force 强制建），--dry-run 只预演不写入
 
   help                                     这份帮助
 
@@ -840,6 +850,343 @@ function Cmd-Cd {
   throw ('cd 的子命令只有 add / edit / rm（不带就是列出）：' + $sub)
 }
 
+# ---------------- v5.88：实时看板 / 导出 / 导入 ----------------
+
+function Cmd-Watch {
+  $intervalText = Opt 'interval' '15'
+  $interval = 0
+  if (-not [int]::TryParse($intervalText, [ref]$interval) -or $interval -lt 1) { throw ('--interval 要写正整数秒：' + $intervalText) }
+  $count = 0
+  if (Has-Opt 'count') {
+    $countText = Opt 'count' ''
+    if (-not [int]::TryParse($countText, [ref]$count) -or $count -lt 1) { throw ('--count 要写正整数：' + $countText) }
+  }
+  $noClear = Has-Opt 'no_clear'
+  $tick = 0
+  while ($true) {
+    $tick++
+    $today0 = Invoke-Zxt 'GET' '/today'
+    $tasksAll = Invoke-Zxt 'GET' '/tasks?status=all&limit=200'
+    $open = @(@($tasksAll.tasks) | Where-Object { $_ -and $_.status -ne 'done' })
+    $open = @($open | Sort-Object -Property @{ Expression = { if ($_.due) { [string]$_.due } else { '9999-12-31' } } }, @{ Expression = { [int]$_.priority } })
+    if (-not $noClear -and -not [Console]::IsOutputRedirected) {
+      try { [Console]::Clear() } catch { }
+    }
+    Write-Output ("知行台 · 实时看板   " + (Get-Date -Format 'HH:mm:ss') + "   每 " + $interval + " 秒刷新（Ctrl+C 退出）")
+    Write-Output '────────────────────────────────────────────'
+    Write-Output ("今天 " + $today0.date + "（" + $today0.weekday + "）  |  日程 " + @($today0.events).Count + " 条  |  今天到期/未完成 " + @($today0.tasks).Count + " 条")
+    foreach ($e in @($today0.events)) {
+      $pl = ''
+      if ($e.place) { $pl = '  @' + $e.place }
+      Write-Output ("  {0}-{1}  {2}{3}" -f $e.start, $e.end, $e.title, $pl)
+    }
+    Write-Output ("未完成任务 " + $open.Count + " 条：")
+    foreach ($t in $open) { Write-TaskLine $t }
+    if ($open.Count -eq 0) { Write-Output '  （都做完了）' }
+    $hs = @($today0.habits)
+    $checked = 0
+    foreach ($h in $hs) { if ($h.checked) { $checked++ } }
+    $mo = $today0.money
+    $outV = 0.0; $inV = 0.0
+    if ($mo) { $outV = [double]$mo.out; $inV = [double]$mo.in }
+    Write-Output ("习惯 " + $hs.Count + " 个（已打卡 " + $checked + "）  |  今日收支：支出 " + (Money $outV) + " 元 / 收入 " + (Money $inV) + " 元")
+    if ($count -gt 0 -and $tick -ge $count) { break }
+    Start-Sleep -Seconds $interval
+  }
+}
+
+function Parse-ZxtDay([string]$text, [string]$flagName) {
+  try { return [datetime]::ParseExact($text, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) }
+  catch { throw ($flagName + ' 要写 YYYY-MM-DD 这种日期：' + $text) }
+}
+
+function Get-ZxtEventRange([string]$fromDay, [string]$toDay) {
+  $cur = Parse-ZxtDay $fromDay '--from'
+  $end0 = Parse-ZxtDay $toDay '--to'
+  if ($cur -gt $end0) { throw ('--from 不能晚于 --to：' + $fromDay + ' > ' + $toDay) }
+  $all = @()
+  while ($cur -le $end0) {
+    $chunkEnd = $cur.AddDays(60)
+    if ($chunkEnd -gt $end0) { $chunkEnd = $end0 }
+    $q = '?from=' + (Q $cur.ToString('yyyy-MM-dd')) + '&to=' + (Q $chunkEnd.ToString('yyyy-MM-dd'))
+    $r = Invoke-Zxt 'GET' ('/events' + $q)
+    foreach ($e in @($r.events)) { if ($e) { $all += $e } }
+    $cur = $chunkEnd.AddDays(1)
+  }
+  return $all
+}
+
+function Cmd-Export {
+  $now = Get-Date
+  $from = Opt 'from' ''
+  if (-not $from) { $from = $now.AddDays(-30).ToString('yyyy-MM-dd') }
+  $to = Opt 'to' ''
+  if (-not $to) { $to = $now.AddDays(60).ToString('yyyy-MM-dd') }
+  $tasksR = Invoke-Zxt 'GET' '/tasks?status=all&limit=1000'
+  $notesR = Invoke-Zxt 'GET' '/notes?include_done=true&limit=1000'
+  $events = @(Get-ZxtEventRange $from $to)
+  $habitsR = Invoke-Zxt 'GET' '/habits'
+  $cdR = Invoke-Zxt 'GET' '/countdowns'
+  $moneyR = Invoke-Zxt 'GET' '/money'
+  $statsR = Invoke-Zxt 'GET' '/stats?days=30'
+  $tasks = @($tasksR.tasks); $notes = @($notesR.notes); $habits = @($habitsR.habits); $cds = @($cdR.countdowns)
+  if (-not (Has-Opt 'json')) {
+    Write-Output '知行台数据快照'
+    Write-Output ("  任务 " + $tasks.Count + " 条（含已完成）  |  事项 " + $notes.Count + " 条（含已完成）  |  日程 " + $events.Count + " 条（" + $from + " ~ " + $to + "）")
+    Write-Output ("  习惯 " + $habits.Count + " 个  |  倒数日 " + $cds.Count + " 个  |  本月收支 " + ([string]$moneyR.month) + "：支出 " + (Money ([double]$moneyR.out)) + " / 收入 " + (Money ([double]$moneyR.in)) + "（" + $moneyR.count + " 笔）")
+    Write-Output '  加 --json 输出 JSON；配 --out 文件 写成 UTF-8 文件（推荐，绕开 PowerShell 重定向的编码问题）'
+    return
+  }
+  $bundle = [ordered]@{
+    app        = 'zhixingtai'
+    exportedAt = $now.ToString('yyyy-MM-ddTHH:mm:ssK')
+    eventsFrom = $from
+    eventsTo   = $to
+    statsDays  = 30
+    tasks      = $tasks
+    notes      = $notes
+    events     = $events
+    habits     = $habits
+    countdowns = $cds
+    money      = $moneyR
+    stats      = $statsR
+  }
+  $json = ConvertTo-Json -InputObject $bundle -Depth 12
+  $out = Opt 'out' ''
+  if ($out) {
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($out)
+    $dir = Split-Path -Parent $full
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    [System.IO.File]::WriteAllText($full, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Output ("已导出 JSON → " + $full + "（任务 " + $tasks.Count + " / 事项 " + $notes.Count + " / 日程 " + $events.Count + " / 习惯 " + $habits.Count + " / 倒数日 " + $cds.Count + "）")
+    return
+  }
+  Write-Output $json
+}
+
+function ConvertFrom-ZxtCsv([string]$text) {
+  $rows = New-Object System.Collections.ArrayList
+  $field = New-Object System.Text.StringBuilder
+  $row = New-Object System.Collections.ArrayList
+  $inQuote = $false
+  $n = $text.Length
+  for ($i = 0; $i -lt $n; $i++) {
+    $ch = $text[$i]
+    if ($inQuote) {
+      if ($ch -eq '"') {
+        if (($i + 1) -lt $n -and $text[$i + 1] -eq '"') { [void]$field.Append('"'); $i++ }
+        else { $inQuote = $false }
+      }
+      else { [void]$field.Append($ch) }
+    }
+    else {
+      if ($ch -eq '"') { $inQuote = $true }
+      elseif ($ch -eq ',') { [void]$row.Add($field.ToString()); [void]$field.Clear() }
+      elseif ($ch -eq "`r") { }
+      elseif ($ch -eq "`n") {
+        [void]$row.Add($field.ToString()); [void]$field.Clear()
+        if ($row.Count -gt 1 -or [string]$row[0] -ne '') { [void]$rows.Add($row.ToArray()) }
+        $row.Clear()
+      }
+      else { [void]$field.Append($ch) }
+    }
+  }
+  if ($field.Length -gt 0 -or $row.Count -gt 0) {
+    [void]$row.Add($field.ToString())
+    if ($row.Count -gt 1 -or [string]$row[0] -ne '') { [void]$rows.Add($row.ToArray()) }
+  }
+  return ,$rows
+}
+
+function Get-ZxtCsvKey([string]$h) {
+  $k = $h.Trim().ToLowerInvariant()
+  switch ($k) {
+    '标题' { return 'title' }
+    '任务' { return 'title' }
+    'title' { return 'title' }
+    'name' { return 'title' }
+    '截止' { return 'due' }
+    '截止日期' { return 'due' }
+    'due' { return 'due' }
+    '时间' { return 'dueTime' }
+    '截止时刻' { return 'dueTime' }
+    'duetime' { return 'dueTime' }
+    'due_time' { return 'dueTime' }
+    'at' { return 'dueTime' }
+    '预估' { return 'est' }
+    '预计时长' { return 'est' }
+    '时长' { return 'est' }
+    '分钟' { return 'est' }
+    'est' { return 'est' }
+    '优先级' { return 'priority' }
+    'priority' { return 'priority' }
+    'pri' { return 'priority' }
+    '课程' { return 'course' }
+    '项目' { return 'course' }
+    'course' { return 'course' }
+    '描述' { return 'desc' }
+    '备注' { return 'desc' }
+    'desc' { return 'desc' }
+    'description' { return 'desc' }
+    'note' { return 'desc' }
+    '步骤' { return 'steps' }
+    'steps' { return 'steps' }
+    '链接' { return 'links' }
+    'links' { return 'links' }
+    '重复' { return 'repeat' }
+    'repeat' { return 'repeat' }
+    default { return '' }
+  }
+}
+
+function Cmd-Import {
+  $file = Arg 0
+  if (-not $file) { throw '缺文件：zxt import tasks.json [--dry-run] [--force] [--source json|csv]' }
+  $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file)
+  if (-not (Test-Path -LiteralPath $full)) { throw ('找不到要导入的文件：' + $file) }
+  $source = (Opt 'source' '').ToLowerInvariant()
+  if (-not $source) {
+    $low = $full.ToLowerInvariant()
+    if ($low.EndsWith('.csv')) { $source = 'csv' } else { $source = 'json' }
+  }
+  if ($source -ne 'json' -and $source -ne 'csv') { throw ('--source 只能是 json 或 csv：' + $source) }
+  $text = [System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8)
+  if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+  if (-not $text.Trim()) { throw ('文件是空的：' + $file) }
+
+  $items = @()
+  if ($source -eq 'json') {
+    $parsed = $null
+    try { $parsed = $text | ConvertFrom-Json } catch { throw ('不是合法的 JSON：' + $file + '（' + $_.Exception.Message + '）') }
+    $rawTasks = $null
+    if ($parsed -is [System.Array]) { $rawTasks = $parsed }
+    elseif ($parsed -and ($parsed.PSObject.Properties.Name -contains 'tasks')) { $rawTasks = @($parsed.tasks) }
+    elseif ($parsed -and ($parsed.PSObject.Properties.Name -contains 'title')) { $rawTasks = @($parsed) }
+    else { throw 'JSON 里没有 tasks 数组（也不是单个任务对象）：要 zxt export --json 导出的文件，或 [{"title":"…"}, …]' }
+    $idx = 0
+    foreach ($t in @($rawTasks)) {
+      $idx++
+      $h = @{}
+      if ($t) { foreach ($p in $t.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+      $items += @{ n = $idx; raw = $h }
+    }
+  }
+  else {
+    $rows = ConvertFrom-ZxtCsv $text
+    if ($rows.Count -lt 1) { throw ('CSV 是空的：' + $file) }
+    $headerRaw = @($rows[0])
+    $map = @()
+    foreach ($h in $headerRaw) { $map += (Get-ZxtCsvKey ([string]$h)) }
+    if ($map -notcontains 'title') { throw 'CSV 表头里要有「标题」这一列（也认 title）；其它列：截止 / 时间 / 预估 / 优先级 / 课程 / 描述 / 步骤 / 链接 / 重复' }
+    for ($ri = 1; $ri -lt $rows.Count; $ri++) {
+      $cells = @($rows[$ri])
+      $h = @{}
+      for ($ci = 0; $ci -lt $map.Count; $ci++) {
+        if (-not $map[$ci]) { continue }
+        $v = ''
+        if ($ci -lt $cells.Count) { $v = [string]$cells[$ci] }
+        if ($v.Trim() -ne '') { $h[$map[$ci]] = $v.Trim() }
+      }
+      $items += @{ n = ($ri + 1); raw = $h }
+    }
+  }
+
+  $skipTitles = @{}
+  if (-not (Has-Opt 'force')) {
+    $exist = Invoke-Zxt 'GET' '/tasks?status=all&limit=1000'
+    foreach ($t in @($exist.tasks)) {
+      if ($t -and $t.title) { $k = ([string]$t.title).Trim().ToLowerInvariant(); if ($k) { $skipTitles[$k] = $true } }
+    }
+  }
+  $dry = Has-Opt 'dry_run'
+  $created = 0; $skipped = 0; $failed = 0
+  $total = $items.Count
+  $outLines = New-Object System.Collections.ArrayList
+  foreach ($it in $items) {
+    $raw = $it['raw']; $n = $it['n']
+    $body = @{}
+    $title = ''
+    if ($raw.ContainsKey('title') -and $null -ne $raw['title']) { $title = ([string]$raw['title']).Trim() }
+    if ($title) { $body['title'] = $title }
+    if ($raw.ContainsKey('due') -and [string]$raw['due']) { $body['due'] = ([string]$raw['due']).Trim() }
+    $timeVal = ''
+    if ($raw.ContainsKey('dueTime') -and [string]$raw['dueTime']) { $timeVal = ([string]$raw['dueTime']).Trim() }
+    elseif ($raw.ContainsKey('due_time') -and [string]$raw['due_time']) { $timeVal = ([string]$raw['due_time']).Trim() }
+    elseif ($raw.ContainsKey('at') -and [string]$raw['at']) { $timeVal = ([string]$raw['at']).Trim() }
+    if ($timeVal) { $body['dueTime'] = $timeVal }
+    if (-not $title) {
+      [void]$outLines.Add('  [没成] 第 ' + $n + ' 条：标题不能为空')
+      $failed++; continue
+    }
+    if ($raw.ContainsKey('est') -and [string]$raw['est'] -ne '') {
+      $estN = 0
+      if (-not [int]::TryParse([string]$raw['est'], [ref]$estN) -or $estN -lt 1) {
+        [void]$outLines.Add('  [没成] 第 ' + $n + ' 条「' + $title + '」：est 要写正整数分钟（' + [string]$raw['est'] + '）')
+        $failed++; continue
+      }
+      $body['est'] = $estN
+    }
+    if ($raw.ContainsKey('priority') -and [string]$raw['priority'] -ne '') {
+      try {
+        $pv = $raw['priority']
+        if ($pv -is [string]) { $body['priority'] = Parse-Pri $pv }
+        else { $body['priority'] = [int]$pv }
+      } catch {
+        [void]$outLines.Add('  [没成] 第 ' + $n + ' 条「' + $title + '」：' + $_.Exception.Message)
+        $failed++; continue
+      }
+    }
+    if ($raw.ContainsKey('course') -and [string]$raw['course']) { $body['course'] = ([string]$raw['course']).Trim() }
+    if ($raw.ContainsKey('repeat') -and [string]$raw['repeat']) { $body['repeat'] = ([string]$raw['repeat']).Trim() }
+    if ($raw.ContainsKey('repeatUntil') -and [string]$raw['repeatUntil']) { $body['repeatUntil'] = ([string]$raw['repeatUntil']).Trim() }
+    if ($raw.ContainsKey('after') -and [string]$raw['after']) { $body['after'] = ([string]$raw['after']).Trim() }
+    if ($raw.ContainsKey('prefer') -and [string]$raw['prefer']) { $body['prefer'] = ([string]$raw['prefer']).Trim() }
+    if ($raw.ContainsKey('desc') -and $null -ne $raw['desc']) { $body['desc'] = [string]$raw['desc'] }
+    if ($raw.ContainsKey('steps') -and $null -ne $raw['steps']) {
+      if ($raw['steps'] -is [string]) {
+        $steps = @()
+        foreach ($s in ([string]$raw['steps'] -split '[;；\r\n]+')) { $t2 = $s.Trim(); if ($t2) { $steps += $t2 } }
+        if ($steps.Count -gt 0) { $body['steps'] = $steps }
+      }
+      else { $body['steps'] = @($raw['steps']) }
+    }
+    if ($raw.ContainsKey('links') -and $null -ne $raw['links']) {
+      if ($raw['links'] -is [string]) {
+        $links = @()
+        foreach ($s in ([string]$raw['links'] -split '[;；\r\n]+')) { $t2 = $s.Trim(); if ($t2) { $links += $t2 } }
+        if ($links.Count -gt 0) { $body['links'] = $links }
+      }
+      else { $body['links'] = @($raw['links']) }
+    }
+    $key = $title.ToLowerInvariant()
+    if ($skipTitles.ContainsKey($key)) {
+      [void]$outLines.Add('  [跳过] 同名任务已存在：' + $title + '（要硬建加 --force）')
+      $skipped++; continue
+    }
+    if ($dry) {
+      [void]$outLines.Add('  [将新建] ' + $title + '  |  ' + [string]$body['course'] + '  |  ' + [string]$body['due'])
+      $created++
+      $skipTitles[$key] = $true
+      continue
+    }
+    try {
+      $r = Invoke-Zxt 'POST' '/tasks' $body
+      [void]$outLines.Add('  [已新建] [' + $r.id + '] ' + $r.title)
+      $created++
+      $skipTitles[$key] = $true
+    } catch {
+      [void]$outLines.Add('  [没成] 第 ' + $n + ' 条「' + $title + '」：' + $_.Exception.Message)
+      $failed++
+    }
+  }
+  foreach ($line in $outLines) { Write-Output $line }
+  if ($dry) {
+    Write-Output ('预演（没有写入）：将新建 ' + $created + ' 条 / 同名跳过 ' + $skipped + ' 条 / 校验失败 ' + $failed + ' 条（共 ' + $total + ' 条）')
+  } else {
+    Write-Output ('导入完成：新建 ' + $created + ' 条 / 跳过 ' + $skipped + ' 条 / 失败 ' + $failed + ' 条（共 ' + $total + ' 条）')
+  }
+  if ($failed -gt 0) { exit 1 }
+}
 function Cmd-Completion {
   $cands = @(
     (Join-Path $env:LOCALAPPDATA 'Programs\Zhixingtai\tools\zxt-completion.ps1'),
@@ -855,7 +1202,7 @@ function Cmd-Completion {
     Write-Output ('    . "' + $found + '"')
   }
   else { Write-Output '  没找到 zxt-completion.ps1：运行一次 tools\publish.ps1 会带到安装目录。' }
-  Write-Output '  能补：子命令、各命令的 --参数、--status / --priority / --scope / --repeat / --sort / --type 的取值、日期参数给今天和明天。'
+  Write-Output '  能补：子命令、各命令的 --参数、--status / --priority / --scope / --repeat / --sort / --type / --source 的取值、日期参数给今天和明天。'
   Write-Output '  不想用：删掉 $PROFILE 里 # >>> zxt 命令补全 到 # <<< zxt 命令补全 那几行即可。'
 }
 
@@ -903,6 +1250,9 @@ try {
     'cd' { Cmd-Cd }
     'plan' { Cmd-Plan }
     'stats' { Cmd-Stats }
+    'watch' { Cmd-Watch }
+    'export' { Cmd-Export }
+    'import' { Cmd-Import }
     'api' { Cmd-Api }
     'completion' { Cmd-Completion }
     default {

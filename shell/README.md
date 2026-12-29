@@ -20,7 +20,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.87.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.87`） |
+| `AssemblyInfo.cs` | 版本号 `5.88.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.88`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -40,6 +40,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.88）
+
+外壳只同步了版本号：`ApiVersion` 5.87 → `5.88`，MCP `initialize` 的 `serverInfo.version` 5.87 → `5.88`，`AssemblyInfo` 5.88.0.0（REST 路由、MCP 工具 / 资源 / 提示词都没动）。
+
+功能改动在命令行工具 `tools/zxt.ps1`（`Cmd-Watch` / `Cmd-Export` / `Cmd-Import`）与 `tools/zxt-completion.ps1`：只调用现有 REST 接口，随 `tools/publish.ps1` 复制到安装目录。
+
+验证：8 个 Node 测试 275 项断言全过（含 zxt 命令行 82 项）；`tests/restlab/RestLab.cs` 81 项全过（MCP initialize 5.88）；真机 REST 端到端 124 项全过；真机自检 119 项全过。
 
 ## 改了什么（5.87）
 
