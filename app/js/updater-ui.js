@@ -32,7 +32,8 @@ const UpdateUI = (() => {
   const busy = () => st.phase === 'checking' || st.phase === 'downloading' || st.phase === 'applying';
   const hasNotes = () => !!(st.info && st.info.notes);
   /* v5.91：把更新说明里的 Markdown-lite（# 标题 / - · * 列表 / 1. 编号 / **粗体** / `代码` / [文字](链接)）
-     渲染成安全的 HTML：先整体转义，再只生成固定的几个标签，绝不把原始 HTML 塞进 innerHTML。 */
+     渲染成安全的 HTML：先整体转义，再只生成固定的几个标签，绝不把原始 HTML 塞进 innerHTML。
+     v5.92 起补上围栏代码块、引用块与分割线；未闭合的 ``` 会把余下内容整体当代码块并转义。 */
   const inlineMd = (s) => esc(s)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -42,6 +43,7 @@ const UpdateUI = (() => {
     const out = [];
     let list = null;
     let para = [];
+    let code = null;
     const flushPara = () => { if (para.length) { out.push('<p class="upd-p">' + para.join('<br>') + '</p>'); para = []; } };
     const flushList = () => {
       if (!list) return;
@@ -50,11 +52,25 @@ const UpdateUI = (() => {
         : '<ul class="upd-ul">' + list.items.map(x => '<li>' + x + '</li>').join('') + '</ul>');
       list = null;
     };
+    const flushCode = () => {
+      if (!code) return;
+      out.push('<pre class="upd-code"><code>' + esc(code.lines.join('\n')) + '</code></pre>');
+      code = null;
+    };
+    const flushAll = () => { flushPara(); flushList(); };
     lines.forEach(line => {
       const t = line.trim();
-      if (!t) { flushPara(); flushList(); return; }
+      if (code) {
+        if (/^```/.test(t)) flushCode(); else code.lines.push(line);
+        return;
+      }
+      if (/^```/.test(t)) { flushAll(); code = { lines: [] }; return; }
+      if (!t) { flushAll(); return; }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { flushAll(); out.push('<hr class="upd-hr">'); return; }
+      const qm = t.match(/^>\s?(.*)$/);
+      if (qm) { flushAll(); out.push('<blockquote class="upd-q">' + inlineMd(qm[1]) + '</blockquote>'); return; }
       const hm = t.match(/^(#{1,4})\s+(.+)$/);
-      if (hm) { flushPara(); flushList(); out.push('<div class="upd-h">' + inlineMd(hm[2]) + '</div>'); return; }
+      if (hm) { flushAll(); out.push('<div class="upd-h">' + inlineMd(hm[2]) + '</div>'); return; }
       const bm = t.match(/^[-*·•]\s+(.+)$/);
       if (bm) {
         flushPara();
@@ -72,8 +88,8 @@ const UpdateUI = (() => {
       flushList();
       para.push(inlineMd(t));
     });
-    flushPara();
-    flushList();
+    flushCode();
+    flushAll();
     return out.join('') || '<p class="upd-p muted">（无内容）</p>';
   };
   const showBar = () => st.phase === 'downloading' || st.phase === 'applying' || (st.phase === 'available' && st.pct > 0);

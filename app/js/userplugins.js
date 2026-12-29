@@ -1,17 +1,18 @@
-/* 知行台 v5.90 · 页面级插件 API（用户脚本）
+/* 知行台 v5.92 · 页面级插件 API（用户脚本）
  *
  * 用户可以写一小段本地 JS，扩展知行台页面：
  *   Zxt.command(id, 标题, 运行函数, { icon, sub })  → 加进 Ctrl+K 命令面板
  *   Zxt.on(事件, 处理函数)                        → 监听数据事件 / state.change
  *   Zxt.style(css)                                → 注入只属于这个插件的样式
  *   Zxt.call(工具名, 参数)                        → 调 32 个内置数据工具（与 REST / MCP 同一套）
- *   Zxt.toast / Zxt.goto / Zxt.storage / Zxt.log
+ *   Zxt.toast / Zxt.goto / Zxt.storage / Zxt.log / Zxt.dom
  * 脚本只保存在本机 state.userPlugins 里，不会上传；保存前会提示只运行可信代码。
  * 任何插件出错都被单独接住，不影响知行台本体和其他插件。
  * v5.91 起有权限声明（rec.perms）：command / hooks / style / notify / nav / storage / api.read / api.write / dom。
- *   新建脚本默认只开前 6 项 + api.read，不含「写数据」和「访问 DOM」；旧脚本没有 perms 字段按全权限兼容。
- *   没勾 dom 时 document / window / localStorage / fetch 等全局对象在脚本里被参数遮蔽成 undefined；
- *   同页面 JS 做不到绝对沙箱，只运行你信任的脚本。
+ * v5.92 起脚本不再在主页面 eval：每个插件跑在独立的 sandbox="allow-scripts" iframe（独立进程/源、无同源权限、
+ *   CSP 只允许访问本机插件桥），主页面 CSP 已去掉 unsafe-eval。Zxt.call / storage / dom 通过同步本机桥回主页面，
+ *   由 bridge() 再校验一次权限后执行；无返回值的注册类 API 走 postMessage 并同样在宿主侧校验权限。
+ *   没勾 dom 时脚本里拿不到任何页面对象；勾了 dom 只拿到受控的 document 代理与 Zxt.dom，网络仍被 CSP 禁止。
  */
 const UserPlugins = (() => {
   const API_VERSION = 1;
@@ -28,7 +29,7 @@ const UserPlugins = (() => {
   const PERM_LABEL = {
     command: '注册命令（命令面板）', hooks: '监听事件', style: '注入样式', notify: '弹出提示',
     nav: '跳转页面', storage: '独立存储', 'api.read': '读取数据（只读工具）',
-    'api.write': '写入数据（增删改工具）', dom: '访问页面 DOM / 全局对象 / 网络'
+    'api.write': '写入数据（增删改工具）', dom: '访问页面元素（受控代理，只走 Zxt.dom / document 代理）'
   };
   const DEFAULT_PERMS = ['command', 'hooks', 'style', 'notify', 'nav', 'storage', 'api.read'];
   const ALL_PERMS = PERMS.slice();
@@ -140,8 +141,30 @@ const UserPlugins = (() => {
   };
 
   const cleanup = () => {
-    runtime.forEach(rt => { removeStyles(rt); });
+    runtime.forEach(rt => {
+      removeStyles(rt);
+      try { if (rt.timer) clearTimeout(rt.timer); } catch (_) { }
+      try { if (rt.frame && rt.frame.remove) rt.frame.remove(); } catch (_) { }
+      rt.frame = null;
+    });
     runtime = [];
+  };
+
+  /* ---------- v5.92 真沙箱（桌面版 / Electron） ---------- */
+  const browserEnv = () => (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof document.createElement === 'function');
+  const bridgeConfigured = () => (typeof window !== 'undefined' && typeof window.ZXT_PLUGIN_BRIDGE === 'string' &&
+    /^http:\/\/127\.0\.0\.1:\d+\/__plugin$/.test(window.ZXT_PLUGIN_BRIDGE) && typeof window.ZXT_PLUGIN_TOKEN === 'string' && window.ZXT_PLUGIN_TOKEN.length >= 16);
+  const postFrame = (rt, msg) => {
+    try {
+      if (!rt || !rt.frame || !rt.frame.contentWindow) return;
+      msg.__zxt = 1;
+      rt.frame.contentWindow.postMessage(msg, '*');
+    } catch (_) { }
+  };
+  const sandboxPermLabels = () => {
+    const out = {};
+    PERMS.forEach(k => { out[k] = PERM_LABEL[k] || k; });
+    return out;
   };
 
   const apiFor = (rt) => {
@@ -242,9 +265,118 @@ const UserPlugins = (() => {
     };
   };
 
+  const mountSandbox = (rt) => {
+    const rec = rt.rec;
+    let bridgeUrl = '';
+    try { bridgeUrl = String(window.ZXT_PLUGIN_BRIDGE || ''); } catch (_) { }
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.setAttribute('tabindex', '-1');
+    frame.style.cssText = 'position:fixed;width:1px;height:1px;left:-9999px;top:-9999px;border:0;opacity:0;pointer-events:none;';
+    rt.frame = frame;
+    frame.addEventListener('load', () => {
+      if (runtime.indexOf(rt) < 0) return;
+      postFrame(rt, {
+        type: 'init', id: rt.id, token: String(window.ZXT_PLUGIN_TOKEN || ''), bridge: bridgeUrl,
+        apiVersion: API_VERSION, name: rec.name || '未命名插件', code: String(rec.code || ''),
+        perms: permsOf(rec), events: EVENTS.slice(), labels: sandboxPermLabels()
+      });
+    });
+    rt.timer = setTimeout(() => {
+      if (runtime.indexOf(rt) >= 0 && !rt.ready && !rt.error) fail(rt, new Error('插件沙箱加载超时'));
+    }, 8000);
+    frame.src = bridgeUrl + '/sandbox.html';
+    (document.body || document.documentElement).appendChild(frame);
+  };
+
+  const onFrameMessage = (ev) => {
+    const d = ev && ev.data;
+    if (!d || d.__zxt !== 1 || typeof d.type !== 'string') return;
+    const rt = runtime.find(r => r.frame && r.frame.contentWindow === ev.source);
+    if (!rt) return;
+    const rec = rt.rec;
+    try {
+      if (d.type === 'register-command') {
+        if (!hasPerm(rec, 'command')) return;
+        const cid = String(d.cid || '').trim(), title = String(d.title || '').trim();
+        if (!cid || !title) return;
+        const fullId = 'user.' + rt.id + '.' + cid;
+        rt.commands = rt.commands.filter(c => c.id !== fullId);
+        rt.commands.push({
+          id: fullId,
+          title: title,
+          sub: String(d.sub || ('插件 · ' + (rec.name || '未命名插件'))),
+          icon: String(d.icon || '🧩'),
+          key: '',
+          run: () => { postFrame(rt, { type: 'command', cid: cid }); }
+        });
+      } else if (d.type === 'register-hook') {
+        if (!hasPerm(rec, 'hooks')) return;
+        const name = String(d.event || '');
+        if (name === 'state.change') { rt.stateHooks.push(1); return; }
+        if (name !== '*' && EVENTS.indexOf(name) < 0) return;
+        if (!rt.hooks[name]) rt.hooks[name] = [];
+        rt.hooks[name].push(1);
+      } else if (d.type === 'style') {
+        if (!hasPerm(rec, 'style')) return;
+        const text = String(d.css == null ? '' : d.css);
+        if (!text || typeof document === 'undefined') return;
+        const el = document.createElement('style');
+        el.setAttribute('data-zxt-plugin', rt.id);
+        el.textContent = text;
+        (document.head || document.documentElement).appendChild(el);
+        rt.styles.push(el);
+      } else if (d.type === 'toast') {
+        if (!hasPerm(rec, 'notify')) return;
+        toastSafe(String(d.msg == null ? '' : d.msg), d.kind || '', d.ms || 0);
+      } else if (d.type === 'goto') {
+        if (!hasPerm(rec, 'nav')) return;
+        try { if (typeof App !== 'undefined' && App.goto) App.goto(String(d.view || 'today')); } catch (e) { fail(rt, e); }
+      } else if (d.type === 'log') {
+        try { console.log.apply(console, ['[知行台插件 ' + (rec.name || rt.id) + ']'].concat(Array.isArray(d.args) ? d.args : [])); } catch (_) { }
+      } else if (d.type === 'error') {
+        const msg = String(d.msg || '插件出错');
+        fail(rt, new Error(msg));
+        if (d.where === 'command') toastSafe('插件「' + (rec.name || '未命名') + '」命令出错：' + msg, 'err', 5000);
+      } else if (d.type === 'load-error') {
+        rt.commands = [];
+        rt.hooks = {};
+        rt.stateHooks = [];
+        removeStyles(rt);
+        fail(rt, new Error(String(d.msg || '插件加载失败')));
+      } else if (d.type === 'ready') {
+        rt.ready = true;
+        try { if (rt.timer) clearTimeout(rt.timer); } catch (_) { }
+        if (rec.lastError) { rec.lastError = ''; rec.lastErrorAt = 0; saveSoonSafe(); }
+        if (rt.hooks['app.ready'] && rt.hooks['app.ready'].length) postFrame(rt, { type: 'event', name: 'app.ready', data: {} });
+      }
+    } catch (e) {
+      fail(rt, e);
+    }
+  };
+  if (browserEnv() && typeof window.addEventListener === 'function') {
+    try { window.addEventListener('message', onFrameMessage); } catch (_) { }
+  }
+
   const mount = (rec) => {
-    const rt = { id: rec.id, rec: rec, commands: [], styles: [], hooks: {}, stateHooks: [], error: '', errors: 0 };
+    const rt = { id: rec.id, rec: rec, commands: [], styles: [], hooks: {}, stateHooks: [], error: '', errors: 0, frame: null, ready: false, timer: null };
     runtime.push(rt);
+    if (browserEnv()) {
+      if (!bridgeConfigured()) {
+        fail(rt, new Error('插件沙箱需要桌面版（本机插件桥不可用），请用知行台桌面版打开'));
+        return;
+      }
+      try { mountSandbox(rt); } catch (e) {
+        rt.commands = [];
+        rt.hooks = {};
+        rt.stateHooks = [];
+        removeStyles(rt);
+        fail(rt, e);
+      }
+      return;
+    }
+    /* 非浏览器环境（Node 单测）保留原来的直接执行路径，仅用于测试核心逻辑 */
     try {
       const dom = hasPerm(rec, 'dom');
       const fn = new Function('Zxt', ...SHADOW_KEYS, '"use strict";\n' + String(rec.code || '') + '\n//# sourceURL=zxt-plugin-' + rec.id + '.js');
@@ -258,6 +390,97 @@ const UserPlugins = (() => {
       rt.stateHooks = [];
       removeStyles(rt);
       fail(rt, e);
+    }
+  };
+
+  /* 沙箱 iframe 通过本机 /__plugin/call 同步回调到这里；这里是权限校验的第二道关（第一道在沙箱页内） */
+  const bridge = (req) => {
+    try {
+      const r = (req && typeof req === 'object') ? req : {};
+      const rt = runtime.find(x => x.id === r.id);
+      if (!rt) return { ok: false, error: '插件未运行' };
+      const op = String(r.op || '');
+      if (op === 'api') {
+        const nm = String(r.name || '');
+        if (WRITE_TOOLS.indexOf(nm) >= 0) needPerm(rt, 'api.write'); else needPerm(rt, 'api.read');
+        const api = (typeof ZxtApi !== 'undefined' && ZxtApi) ? ZxtApi : (typeof window !== 'undefined' && window.ZxtApi);
+        if (!api || !api.callSync) throw new Error('call：数据接口不可用');
+        const out = api.callSync(nm, (r.args && typeof r.args === 'object') ? r.args : {});
+        if (!out || !out.ok) return { ok: false, error: 'call「' + nm + '」失败：' + ((out && out.error) || '未知错误') };
+        return { ok: true, result: out.result };
+      }
+      if (op === 'storage') {
+        needPerm(rt, 'storage');
+        const prefix = 'zxt_up_' + rt.id + '_';
+        const act = String(r.action || '');
+        const key = String(r.key == null ? '' : r.key);
+        if (act === 'get') {
+          let raw = null;
+          try { raw = localStorage.getItem(prefix + key); } catch (_) { raw = null; }
+          if (raw == null) return { ok: true, result: r.hasDef ? r.def : null };
+          try { return { ok: true, result: JSON.parse(raw) }; } catch (_) { return { ok: true, result: r.hasDef ? r.def : null }; }
+        }
+        if (act === 'getRaw') {
+          let raw = null;
+          try { raw = localStorage.getItem(prefix + key); } catch (_) { raw = null; }
+          return { ok: true, result: raw == null ? null : raw };
+        }
+        if (act === 'set') {
+          try { localStorage.setItem(prefix + key, JSON.stringify(r.val)); return { ok: true, result: true }; } catch (_) { return { ok: true, result: false }; }
+        }
+        if (act === 'setRaw') {
+          try { localStorage.setItem(prefix + key, String(r.val == null ? '' : r.val)); return { ok: true, result: true }; } catch (_) { return { ok: true, result: false }; }
+        }
+        if (act === 'del') {
+          try { localStorage.removeItem(prefix + key); } catch (_) { }
+          return { ok: true, result: true };
+        }
+        if (act === 'keys') {
+          const out = [];
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (k && k.indexOf(prefix) === 0) out.push(k.slice(prefix.length));
+            }
+          } catch (_) { }
+          return { ok: true, result: out };
+        }
+        return { ok: false, error: '未知的存储操作：' + act };
+      }
+      if (op === 'dom') {
+        needPerm(rt, 'dom');
+        if (typeof document === 'undefined' || !document.querySelector) throw new Error('页面 DOM 不可用');
+        const act = String(r.action || '');
+        if (act === 'title') return { ok: true, result: String(document.title || '') };
+        const sel = String(r.selector || '');
+        if (!sel || sel.length > 200) throw new Error('选择器不合法（1–200 字符）');
+        if (act === 'count') return { ok: true, result: document.querySelectorAll(sel).length };
+        const el = document.querySelector(sel);
+        if (act === 'exists') return { ok: true, result: !!el };
+        if (!el) return { ok: true, result: (act === 'text' || act === 'value') ? null : null };
+        if (act === 'text') return { ok: true, result: String(el.textContent || '').slice(0, 200000) };
+        if (act === 'setText') { el.textContent = String(r.value == null ? '' : r.value).slice(0, 20000); return { ok: true, result: true }; }
+        if (act === 'click') { if (typeof el.click === 'function') el.click(); return { ok: true, result: true }; }
+        if (act === 'value') return { ok: true, result: el.value != null ? String(el.value) : null };
+        if (act === 'remove') { if (typeof el.remove === 'function') el.remove(); return { ok: true, result: true }; }
+        if (act === 'attr') {
+          const name = String(r.name || '');
+          if (!/^[a-zA-Z0-9_:-]+$/.test(name)) throw new Error('属性名不合法');
+          return { ok: true, result: el.getAttribute(name) };
+        }
+        if (act === 'setAttr') {
+          const name = String(r.name || '');
+          if (!/^[a-zA-Z0-9_:-]+$/.test(name) || /^on/i.test(name)) throw new Error('属性名不合法');
+          el.setAttribute(name, String(r.value == null ? '' : r.value).slice(0, 2000));
+          return { ok: true, result: true };
+        }
+        if (act === 'addClass') { if (el.classList) el.classList.add(String(r.value || '')); return { ok: true, result: true }; }
+        if (act === 'removeClass') { if (el.classList) el.classList.remove(String(r.value || '')); return { ok: true, result: true }; }
+        return { ok: false, error: '未知的 DOM 操作：' + act };
+      }
+      return { ok: false, error: '未知的插件桥操作：' + op };
+    } catch (e) {
+      return { ok: false, error: msgOf(e) };
     }
   };
 
@@ -281,6 +504,10 @@ const UserPlugins = (() => {
 
   const dispatchStateChange = () => {
     runtime.forEach(rt => {
+      if (rt.frame) {
+        if ((rt.stateHooks || []).length) postFrame(rt, { type: 'event', name: 'state.change', data: {} });
+        return;
+      }
       (rt.stateHooks || []).forEach(fn => {
         try { fn({}); } catch (e) { fail(rt, e); }
       });
@@ -292,7 +519,13 @@ const UserPlugins = (() => {
     const payload = data || {};
     runtime.forEach(rt => {
       /* 通配符 * 只收数据事件；app.ready 这类生命周期事件要显式监听，免得挂 * 的插件一启动就被触发 */
-      const hs = (rt.hooks[name] || []).concat(name === 'app.ready' ? [] : (rt.hooks['*'] || []));
+      const direct = rt.hooks[name] || [];
+      const wild = name === 'app.ready' ? [] : (rt.hooks['*'] || []);
+      if (rt.frame) {
+        if (direct.length || wild.length) postFrame(rt, { type: 'event', name: name, data: payload });
+        return;
+      }
+      const hs = direct.concat(wild);
       hs.forEach(fn => {
         try { fn(payload); } catch (e) { fail(rt, e); }
       });
@@ -420,7 +653,7 @@ const UserPlugins = (() => {
         <code>Zxt.call('create_task', {title:'…'})</code>（与 REST / MCP 同一套 32 个数据工具）
         <code>Zxt.style(css)</code> <code>Zxt.toast(msg, 'ok')</code> <code>Zxt.goto('today')</code>
         <code>Zxt.storage.get/set/del/keys</code>（每个插件独立的本机键值空间）
-        <div class="up-api-perm small muted">权限按脚本单独授权：<code>api.read</code> 只读、<code>api.write</code> 增删改、<code>dom</code> 才给 document / fetch 等全局对象；没勾的能力调用就报错。同页面 JS 不是绝对沙箱，只运行你信任的脚本。</div>
+        <div class="up-api-perm small muted">权限按脚本单独授权：<code>api.read</code> 只读、<code>api.write</code> 增删改、<code>dom</code> 才给受控的 <code>Zxt.dom</code> / document 代理（网络仍被禁止）；没勾的能力调用就报错。v5.92 起每个脚本运行在独立的沙箱 iframe 里，主页面不再需要 unsafe-eval，沙箱无权读主页面 DOM / 存储。</div>
       </div>
     </div>`;
   };
@@ -515,7 +748,7 @@ const UserPlugins = (() => {
           <textarea data-up-code class="up-code" rows="16" spellcheck="false" placeholder="// 在这里写你的脚本">${escSafe(data.code)}</textarea></label>
         <div class="up-ed-tip small muted">
           <label class="plg-switch"><input type="checkbox" data-up-enabled ${data.enabled !== false ? 'checked' : ''}> 保存后立即启用</label>
-          <span>常用：<code>Zxt.command</code>、<code>Zxt.on</code>、<code>Zxt.style</code>、<code>Zxt.call</code>、<code>Zxt.toast</code>、<code>Zxt.goto</code>、<code>Zxt.storage</code>。写数据要勾「写入数据」，读数据要勾「读取数据」。同页面 JS 不是绝对沙箱，只运行你信任的代码。</span>
+          <span>常用：<code>Zxt.command</code>、<code>Zxt.on</code>、<code>Zxt.style</code>、<code>Zxt.call</code>、<code>Zxt.toast</code>、<code>Zxt.goto</code>、<code>Zxt.storage</code>。写数据要勾「写入数据」，读数据要勾「读取数据」。脚本在独立沙箱 iframe 里运行，主页面不执行脚本代码；<code>dom</code> 权限只提供受控的 <code>Zxt.dom</code> / document 代理。</span>
         </div>
         <div class="up-ed-err small" data-up-err></div>
       </div>`,
@@ -577,7 +810,7 @@ const UserPlugins = (() => {
     API_VERSION, EVENTS, EVENT_LABEL, SAMPLE, MAX_CODE, MAX_PLUGINS,
     PERMS, PERM_LABEL, DEFAULT_PERMS, ALL_PERMS, WRITE_TOOLS, permsOf, hasPerm,
     list, find, create, update, remove, setEnabled,
-    boot, reload, emit, commands, status, errorLogs,
+    boot, reload, emit, commands, status, errorLogs, bridge,
     panelHtml, panelBind, editor, openCenter,
     _reset: () => { cleanup(); booted = false; }
   };

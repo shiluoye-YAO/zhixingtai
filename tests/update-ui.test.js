@@ -115,6 +115,13 @@ ok(md.indexOf('<strong>') >= 0 && md.indexOf('**未闭合') >= 0, '未闭合的 
 ok(R('').indexOf('无内容') >= 0 && R(null).indexOf('无内容') >= 0, '空说明有兜底');
 ok(R('javascript:alert(1)').indexOf('<a ') < 0, '非 http(s) 链接不生成 <a>');
 ok(R('- 外层\n  - 子项').indexOf('<li>外层</li><li>子项</li>') >= 0, '缩进列表项也能渲染');
+/* v5.92：围栏代码块 / 引用 / 分割线 / 未闭合代码块 */
+const md2 = R('```js\nconst a = 1 < 2;\n```\n\n> 引用 **重点**\n\n---\n\n后文');
+ok(md2.indexOf('<pre class="upd-code"><code>const a = 1 &lt; 2;</code></pre>') >= 0, '围栏代码块渲染且转义');
+ok(md2.indexOf('<blockquote class="upd-q">引用 <strong>重点</strong></blockquote>') >= 0, '引用块渲染');
+ok(md2.indexOf('<hr class="upd-hr">') >= 0 && md2.indexOf('<p class="upd-p">后文</p>') >= 0, '分割线后的段落');
+ok(R('```\n<b>没闭合</b>\n第二行').indexOf('<pre class="upd-code"><code>&lt;b&gt;没闭合&lt;/b&gt;\n第二行</code></pre>') >= 0, '未闭合代码块整体转义');
+ok(R('> <script>x</script>').indexOf('&lt;script&gt;x&lt;/script&gt;') >= 0 && R('> <script>x</script>').indexOf('<script>') < 0, '引用块内脚本转义');
 
 /* 5. apply → downloading → 进度 → applying */
 U.apply();

@@ -113,7 +113,7 @@
       ok('MCP 地址已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_URL, window.ZXT_MCP_URL || '网页版不提供');
       ok('MCP 审计已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_AUDIT, window.ZXT_MCP_AUDIT ? '已开启' : '网页版不提供');
       ok('MCP 只读配置已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_CONFIG, window.ZXT_MCP_CONFIG ? '已开启' : '网页版不提供');
-      ok('MCP stdio 已注入', !window.ZXT_DESKTOP || /mcp-stdio\.ps1$/i.test(window.ZXT_MCP_STDIO || ''), window.ZXT_MCP_STDIO || '网页版不提供');
+      ok('MCP stdio 已注入', !window.ZXT_DESKTOP || /mcp-stdio\.(ps1|js)$/i.test(window.ZXT_MCP_STDIO || ''), window.ZXT_MCP_STDIO || '网页版不提供');
       ok('桌面桥：换令牌入口', !window.ZXT_DESKTOP || !!(window.ZxtDesk && typeof window.ZxtDesk.rotateMcpToken === 'function'), 'rotateMcpToken');
     } catch (e) { ok('本地 API', false, e.message); }
 
@@ -389,6 +389,22 @@
       const vn = document.getElementById('verNum');
       ok('版本号以网页层为准', !!window.ZXT_WEB_VERSION && !!vn && String(vn.textContent).indexOf(window.ZXT_WEB_VERSION) >= 0, (vn ? vn.textContent : '没找到版本号') + ' / 网页层 ' + window.ZXT_WEB_VERSION);
     } catch (e) { ok('附件与版本号', false, e.message); }
+
+    try {
+      /* v5.91 / v5.92 新功能自检 */
+      const cspMeta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+      const csp = cspMeta ? String(cspMeta.content || '') : '';
+      ok('插件权限模型 9 项', typeof UserPlugins !== 'undefined' && UserPlugins.PERMS.length === 9 && UserPlugins.DEFAULT_PERMS.indexOf('api.write') < 0 && UserPlugins.DEFAULT_PERMS.indexOf('dom') < 0, typeof UserPlugins !== 'undefined' ? UserPlugins.PERMS.join(',') : '模块没加载');
+      ok('主页面 CSP 去掉 unsafe-eval', csp.indexOf("'unsafe-eval'") < 0 && csp.indexOf("script-src 'self'") >= 0, csp.slice(0, 80));
+      ok('主页面 CSP 允许本机沙箱 iframe', /frame-src http:\/\/127\.0\.0\.1:\*/.test(csp), 'frame-src 127.0.0.1:*');
+      ok('插件沙箱桥已注入', !window.ZXT_DESKTOP || (/^http:\/\/127\.0\.0\.1:\d+\/__plugin$/.test(window.ZXT_PLUGIN_BRIDGE || '') && String(window.ZXT_PLUGIN_TOKEN || '').length >= 16), window.ZXT_PLUGIN_BRIDGE || '网页版不提供');
+      ok('插件桥宿主校验可用', typeof UserPlugins.bridge === 'function' && UserPlugins.bridge({ id: '__selftest_missing__', op: 'api', name: 'get_today' }).ok === false, '未知插件被拒绝');
+      ok('.zxpack 格式版本上限 1', typeof FullPack !== 'undefined' && FullPack.SUPPORTED_VERSION === 1 && typeof FullPack.isPack === 'function' && typeof FullPack.parse === 'function', typeof FullPack !== 'undefined' ? String(FullPack.SUPPORTED_VERSION) : '模块没加载');
+      ok('.zxpack 魔数边界', FullPack.isPack(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])) === false, '非 ZXTPACK1 拒绝');
+      ok('搜索增强：多词拆分与子序列模糊', typeof SearchIndex !== 'undefined' && SearchIndex.termsOf('foo, bar；foo').join('|') === 'foo|bar' && SearchIndex.fuzzy('知行台搜索增强', '知行搜') === true && SearchIndex.fuzzy('知行台', 'zzz') === false, typeof SearchIndex !== 'undefined' ? SearchIndex.termsOf('foo, bar；foo').join('|') : '模块没加载');
+      ok('更新说明 Markdown 渲染', typeof UpdateUI !== 'undefined' && typeof UpdateUI.renderNotes === 'function' && (() => { const h = UpdateUI.renderNotes('## 标题\n- **重点** `code`\n\n普通段落'); return h.indexOf('upd-h') >= 0 && h.indexOf('<strong>重点</strong>') >= 0 && h.indexOf('<code>code</code>') >= 0 && h.indexOf('<p class="upd-p">') >= 0; })(), '标题 / 列表 / 行内格式');
+      ok('自检版本含 v5.91/v5.92 项', results.length >= 125, String(results.length) + ' 项');
+    } catch (e) { ok('v5.91/v5.92 新功能自检', false, e.message); }
 
     const fail = results.filter(x => !x.pass).length;
     return { pass: results.length - fail, fail, results };

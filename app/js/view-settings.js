@@ -601,7 +601,10 @@ const ViewSettings = {
           }
           const stdio = U.$('#aitCopyStdio', el);
           if (stdio) stdio.onclick = async () => {
-            const conf = JSON.stringify({ mcpServers: { zhixingtai: { command: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', window.ZXT_MCP_STDIO] } } }, null, 2);
+            const stdioPath = String(window.ZXT_MCP_STDIO || '');
+            const conf = /\.js$/i.test(stdioPath)
+              ? JSON.stringify({ mcpServers: { zhixingtai: { command: 'node', args: [stdioPath] } } }, null, 2)
+              : JSON.stringify({ mcpServers: { zhixingtai: { command: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stdioPath] } } }, null, 2);
             const ok = await U.copyText(conf);
             U.toast(ok ? 'stdio 配置已复制，粘到 Claude Desktop 的 mcpServers 里' : '复制失败，可以手动复制', ok ? 'ok' : 'err');
           };

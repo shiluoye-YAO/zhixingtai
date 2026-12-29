@@ -5,6 +5,11 @@
   const ok = (name, cond, detail) => R.push({ name, pass: !!cond, detail: detail == null ? '' : String(detail).slice(0, 260) });
   const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), '得到 ' + JSON.stringify(a) + '，期望 ' + JSON.stringify(b));
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const waitFor = async (fn, ms) => {
+    const t0 = Date.now(), lim = ms || 3000;
+    while (Date.now() - t0 < lim) { try { if (fn()) return true; } catch (_) { } await sleep(40); }
+    return false;
+  };
   const click = (el) => { if (el) el.click(); };
   const lastMask = () => { const all = document.querySelectorAll('.modal-mask'); return all.length ? all[all.length - 1] : null; };
   const closeModals = () => { try { App.closeAllModals(); } catch (_) { } document.querySelectorAll('.modal-mask').forEach(el => { try { el.remove(); } catch (_) { } }); };
@@ -38,8 +43,9 @@
         eq('默认勾选「读取数据」', mask.querySelector('[data-up-perm][value="api.read"]').checked, true);
         mask.querySelector('[data-up-name]').value = 'E2E权限探针';
         mask.querySelector('[data-up-code]').value = [
-          "Zxt.command('e2e_probe', 'E2E 探测', () => { Zxt.toast('dom=' + (typeof document) + ',fetch=' + (typeof fetch), 'ok', 1); });",
-          "Zxt.command('e2e_w', 'E2E 写', () => Zxt.call('create_task', { title: 'E2E-unexpected-task' }));"
+          "Zxt.command('e2e_probe', 'E2E 探测', () => { Zxt.toast('dom=' + (typeof document) + ',fetch=' + (typeof fetch) + ',xhr=' + (typeof XMLHttpRequest), 'ok', 1); });",
+          "Zxt.command('e2e_w', 'E2E 写', () => Zxt.call('create_task', { title: 'E2E-unexpected-task' }));",
+          "Zxt.command('e2e_read', 'E2E 读', () => { const t = Zxt.call('get_today'); Zxt.storage.set('k', (Zxt.storage.get('k', 0) + 1)); Zxt.toast('read=' + t.counts.openTasks + ',store=' + Zxt.storage.get('k', 0), 'ok', 1); });"
         ].join('\n');
         click(mask.querySelector('[data-up-save]'));
         await sleep(150);
@@ -47,16 +53,33 @@
         ok('点「保存并运行」创建插件', !!rec);
         if (rec) {
           ok('落盘权限为显式清单且不含写/DOM', Array.isArray(rec.perms) && rec.perms.indexOf('api.write') < 0 && rec.perms.indexOf('dom') < 0 && rec.perms.indexOf('command') >= 0, (rec.perms || []).join(','));
+          const loaded = await waitFor(() => { const st = UserPlugins.status(rec.id); return st && (st.commands >= 3 || st.error); }, 3500);
+          ok('沙箱 iframe 内插件加载完成', loaded && UserPlugins.status(rec.id).error === '', loaded ? UserPlugins.status(rec.id).error : 'timeout');
           eq('插件加载无错误', UserPlugins.status(rec.id).error, '');
+          eq('沙箱里注册了 3 个命令', UserPlugins.status(rec.id).commands, 3);
+          const csp = (document.querySelector('meta[http-equiv="Content-Security-Policy"]') || {}).content || '';
+          ok('主页面 CSP 已去掉 unsafe-eval', csp.indexOf("'unsafe-eval'") < 0, csp.slice(0, 120));
+          ok('主页面 CSP 允许本机沙箱 iframe', /frame-src http:\/\/127\.0\.0\.1:\*/.test(csp));
+          const sbFrames = Array.prototype.slice.call(document.querySelectorAll('iframe[sandbox]')).filter(f => f.getAttribute('sandbox') === 'allow-scripts');
+          ok('插件跑在 sandbox="allow-scripts" iframe 里', sbFrames.length >= 1 && !!window.ZXT_PLUGIN_BRIDGE, 'frames=' + sbFrames.length);
           const probe = UserPlugins.commands().find(c => c.id === 'user.' + rec.id + '.e2e_probe');
           ok('命令 e2e_probe 已注册', !!probe);
           const origToast = U.toast; const heard = [];
           U.toast = (m) => { heard.push(String(m)); };
           try { probe.run(); } catch (_) { }
-          U.toast = origToast;
-          ok('未授权 DOM 时 document / fetch 被遮蔽', heard.some(m => m.indexOf('dom=undefined,fetch=undefined') >= 0), heard.join('|'));
+          await waitFor(() => heard.length >= 1, 2000);
+          ok('未授权 DOM 时 document / fetch / XHR 被遮蔽', heard.some(m => m.indexOf('dom=undefined,fetch=undefined,xhr=undefined') >= 0), heard.join('|'));
+          const rcmd = UserPlugins.commands().find(c => c.id === 'user.' + rec.id + '.e2e_read');
+          ok('命令 e2e_read 已注册', !!rcmd);
+          try { rcmd.run(); } catch (_) { }
+          await waitFor(() => heard.some(m => m.indexOf('read=') === 0), 3000);
+          const readMsg = heard.find(m => m.indexOf('read=') === 0) || '';
+          ok('沙箱内 Zxt.call 同步桥与 storage 往返可用', /^read=\d+,store=\d+$/.test(readMsg), readMsg || heard.join('|'));
+          try { localStorage.removeItem('zxt_up_' + rec.id + '_k'); } catch (_) { }
           const wcmd = UserPlugins.commands().find(c => c.id === 'user.' + rec.id + '.e2e_w');
           try { wcmd.run(); } catch (_) { }
+          await waitFor(() => UserPlugins.status(rec.id).error.indexOf('api.write') >= 0, 2500);
+          U.toast = origToast;
           ok('未授权写数据时被拒且报 api.write', UserPlugins.status(rec.id).error.indexOf('api.write') >= 0, UserPlugins.status(rec.id).error);
           ok('被拒的写没有产生脏任务', !DB.state.tasks.some(t => t.title === 'E2E-unexpected-task'));
 
@@ -73,12 +96,14 @@
             await sleep(150);
             const rec2 = UserPlugins.find(rec.id);
             ok('勾选 DOM 后保存生效', !!rec2 && rec2.perms.indexOf('dom') >= 0, rec2 ? rec2.perms.join(',') : 'null');
+            await waitFor(() => { const st = UserPlugins.status(rec.id); return st && (st.commands >= 3 || st.error); }, 3500);
             const probe2 = UserPlugins.commands().find(c => c.id === 'user.' + rec.id + '.e2e_probe');
             const heard2 = [];
             U.toast = (m) => { heard2.push(String(m)); };
             try { probe2.run(); } catch (_) { }
+            await waitFor(() => heard2.length >= 1, 2000);
             U.toast = origToast;
-            ok('授权 DOM 后 document 可用', heard2.some(m => m.indexOf('dom=object') >= 0), heard2.join('|'));
+            ok('授权 DOM 后拿到受控 document 代理且网络仍禁用', heard2.some(m => m.indexOf('dom=object') >= 0 && m.indexOf('fetch=undefined') >= 0 && m.indexOf('xhr=undefined') >= 0), heard2.join('|'));
           }
           const panel = UserPlugins.panelHtml();
           ok('插件面板显示权限与高危提醒', panel.indexOf('权限：') >= 0 && panel.indexOf('up-perm-warn') >= 0);

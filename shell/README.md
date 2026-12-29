@@ -15,13 +15,13 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | 文件 | 内容 |
 |---|---|
 | `MainForm.cs` | 主窗口、托盘、快捷键、截屏浮层、窗口消息（约 52 KB，最大的一块） |
-| `LocalServer.cs` | 本地 HTTP 服务：`/proxy` 转发模型请求、MCP 服务（Streamable HTTP + 审计 + 只读模式）、各类给页面用的本机能力 |
-| `PhoneServer.cs` | 「手机传文件」的局域网服务 |
+| `LocalServer.cs` | 本地 HTTP 服务：`/proxy` 转发模型请求、MCP 服务（Streamable HTTP + 审计 + 只读模式）、35 个 `/api/*` REST 接口、插件真沙箱桥 `/__plugin/sandbox.html` 与 `/__plugin/call`（随机 `PluginToken` + 宿主二次权限校验）、各类给页面用的本机能力 |
+| `PhoneServer.cs` | 「手机传文件」的局域网服务（仅 Windows 桌面版提供） |
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `Updater.cs` | 检查更新 / 一键升级：`UpdateInfo` + `Updater.Check()`（GitHub Releases `releases/latest`，`ZHIXINGTAI_UPDATE_API` 可覆盖地址）、`DownloadAndStage()`（https / 回环校验、最多 6 跳、zip 安全检查、剥顶层目录、必须含 `知行台.exe` 与 `app/index.html`）、`LaunchApply()`（写 `apply-update.ps1`，等旧进程退出 → 备份 → robocopy 覆盖 → 失败回滚 → 重启） |
-| `AssemblyInfo.cs` | 版本号 `5.91.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.91`） |
+| `Updater.cs` | 检查更新 / 一键升级：`UpdateInfo` + `Updater.Check()`（GitHub Releases `releases/latest`，`ZHIXINGTAI_UPDATE_API` 可覆盖地址）、`DownloadAndStage()`（https / 回环校验、最多 6 跳、zip 安全检查、剥顶层目录、必须含 `知行台.exe` 与 `app/index.html`）、`LaunchApply()`（写 `apply-update.ps1`，等旧进程退出 → 备份 → robocopy 覆盖 → 失败自动回滚 → 重启；v5.92 起 robocopy `& 4` 也判失败、备份成功才用 `/MIR` 镜像回滚） |
+| `AssemblyInfo.cs` | 版本号 `5.92.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.92`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 

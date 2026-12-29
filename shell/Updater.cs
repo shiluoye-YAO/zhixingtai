@@ -780,11 +780,14 @@ $ErrorActionPreference = 'Stop'
 function Write-Log([string]$m) {
   try { Add-Content -LiteralPath $Log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $m) -Encoding UTF8 } catch { }
 }
-function Copy-Tree([string]$From, [string]$To) {
+function Copy-Tree([string]$From, [string]$To, [switch]$Mirror) {
   $robo = Join-Path $env:WINDIR 'System32\robocopy.exe'
   if (Test-Path -LiteralPath $robo) {
-    & $robo $From $To /E /IS /IT /R:2 /W:1 /NP /NJH /NJS /NDL /NC /NS | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw ('robocopy 退出码 ' + $LASTEXITCODE) }
+    $mode = '/E'
+    if ($Mirror) { $mode = '/MIR' }
+    & $robo $From $To $mode /IS /IT /R:2 /W:1 /NP /NJH /NJS /NDL /NC /NS | Out-Null
+    $code = $LASTEXITCODE
+    if (($code -band 4) -ne 0 -or $code -ge 8) { throw ('robocopy 退出码 ' + $code) }
   } else {
     if (-not (Test-Path -LiteralPath $To)) { New-Item -ItemType Directory -Force -Path $To | Out-Null }
     Get-ChildItem -LiteralPath $From -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $To -Recurse -Force }
@@ -797,7 +800,8 @@ try {
   }
   Start-Sleep -Milliseconds 900
   New-Item -ItemType Directory -Force -Path $Backup | Out-Null
-  try { Copy-Tree $Target $Backup } catch { Write-Log ('备份跳过：' + $_.Exception.Message) }
+  $backupOk = $false
+  try { Copy-Tree $Target $Backup; $backupOk = $true } catch { Write-Log ('备份跳过：' + $_.Exception.Message) }
   $ok = $false
   $lastErr = ''
   for ($i = 0; $i -lt 20 -and -not $ok; $i++) {
@@ -808,7 +812,11 @@ try {
     Write-Log ('OK 已升级到 v' + $NewVersion)
   } else {
     Write-Log ('FAIL 覆盖失败：' + $lastErr + '；开始回滚')
-    try { Copy-Tree $Backup $Target; Write-Log 'ROLLBACK 已恢复到升级前版本' } catch { Write-Log ('ROLLBACK-FAIL ' + $_.Exception.Message) }
+    if ($backupOk) {
+      try { Copy-Tree $Backup $Target -Mirror; Write-Log 'ROLLBACK 已恢复到升级前版本' } catch { Write-Log ('ROLLBACK-FAIL ' + $_.Exception.Message) }
+    } else {
+      Write-Log 'ROLLBACK-SKIP 备份不可用，跳过回滚以免删掉安装目录里的文件'
+    }
   }
 } catch { Write-Log ('FAIL ' + $_.Exception.Message) }
 finally {

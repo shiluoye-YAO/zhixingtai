@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>知行台插件沙箱</title>
+</head>
+<body>
+<script>
+/* 知行台 v5.92 插件沙箱页
+ * 由主页面放进 sandbox="allow-scripts" 的 iframe：没有同源权限、读不到主页面 DOM / localStorage，
+ * 网络被 CSP 锁死到本机插件桥；插件代码只在这里用 new Function 执行，主页面 CSP 不再需要 unsafe-eval。
+ * 与主页面通过 postMessage 通信（注册命令/钩子/样式/提示/错误），需要返回值的能力用同步 XMLHttpRequest
+ * 打到本机 /__plugin/call，由主页面里的 UserPlugins.bridge 再做一次权限校验并执行。 */
+(function () {
+  'use strict';
+  var cfg = null;
+  var commands = Object.create(null);
+  var hooks = Object.create(null);
+  var SHADOW_KEYS = ['document', 'window', 'globalThis', 'self', 'top', 'parent', 'frames', 'localStorage', 'sessionStorage', 'indexedDB', 'fetch', 'XMLHttpRequest', 'WebSocket', 'Function'];
+  var WRITE_TOOLS = ['create_task', 'add_event', 'update_task', 'complete_task', 'add_note', 'check_habit', 'add_money',
+    'delete_task', 'delete_event', 'update_note', 'delete_note', 'uncheck_habit', 'update_event', 'create_habit',
+    'update_habit', 'delete_habit', 'create_countdown', 'update_countdown', 'delete_countdown', 'batch'];
+  var RealXHR = window.XMLHttpRequest;
+
+  function post(m) {
+    m.__zxt = 1;
+    try { parent.postMessage(m, '*'); } catch (_) { }
+  }
+  function errMsg(e) {
+    try { return String(e && e.message ? e.message : e).slice(0, 240); } catch (_) { return '未知错误'; }
+  }
+  function has(perm) {
+    return !!(cfg && cfg.perms && cfg.perms.indexOf(perm) >= 0);
+  }
+  function need(perm) {
+    if (has(perm)) return;
+    var label = (cfg && cfg.labels && cfg.labels[perm]) || perm;
+    throw new Error('缺少权限「' + perm + '」（' + label + '）：到插件编辑器里勾选这项权限，保存后再运行');
+  }
+  function rpc(op, payload) {
+    if (!cfg || !cfg.bridge || !cfg.token) throw new Error('插件桥还没准备好');
+    var x = new RealXHR();
+    x.open('POST', cfg.bridge + '/call', false);
+    try { x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8'); } catch (_) { }
+    var req = { op: op };
+    if (payload) for (var k in payload) if (Object.prototype.hasOwnProperty.call(payload, k)) req[k] = payload[k];
+    x.send(JSON.stringify({ t: cfg.token, id: cfg.id, req: req }));
+    var d = null;
+    try { d = JSON.parse(x.responseText || 'null'); } catch (_) { d = null; }
+    if (!d || !d.ok) throw new Error((d && d.error) || ('插件桥调用失败（HTTP ' + x.status + '）'));
+    return d.result;
+  }
+
+  function elementProxy(sel) {
+    return {
+      get textContent() { return rpc('dom', { action: 'text', selector: sel }); },
+      set textContent(v) { rpc('dom', { action: 'setText', selector: sel, value: String(v == null ? '' : v) }); },
+      get innerText() { return rpc('dom', { action: 'text', selector: sel }); },
+      set innerText(v) { rpc('dom', { action: 'setText', selector: sel, value: String(v == null ? '' : v) }); },
+      get value() { return rpc('dom', { action: 'value', selector: sel }); },
+      set value(v) { rpc('dom', { action: 'setText', selector: sel, value: String(v == null ? '' : v) }); },
+      click: function () { rpc('dom', { action: 'click', selector: sel }); },
+      remove: function () { rpc('dom', { action: 'remove', selector: sel }); },
+      setAttribute: function (n, v) { rpc('dom', { action: 'setAttr', selector: sel, name: String(n), value: String(v == null ? '' : v) }); },
+      getAttribute: function (n) { return rpc('dom', { action: 'attr', selector: sel, name: String(n) }); },
+      classList: {
+        add: function (c) { rpc('dom', { action: 'addClass', selector: sel, value: String(c) }); },
+        remove: function (c) { rpc('dom', { action: 'removeClass', selector: sel, value: String(c) }); }
+      }
+    };
+  }
+  function domFacade() {
+    return {
+      querySelector: function (sel) { return rpc('dom', { action: 'exists', selector: String(sel) }) ? elementProxy(String(sel)) : null; },
+      querySelectorAll: function (sel) { return { length: rpc('dom', { action: 'count', selector: String(sel) }) }; },
+      get title() { return rpc('dom', { action: 'title' }) || ''; },
+      body: elementProxy('body'),
+      documentElement: elementProxy('html')
+    };
+  }
+  function domApi() {
+    return {
+      exists: function (sel) { return !!rpc('dom', { action: 'exists', selector: String(sel) }); },
+      text: function (sel) { return rpc('dom', { action: 'text', selector: String(sel) }); },
+      setText: function (sel, text) { return rpc('dom', { action: 'setText', selector: String(sel), value: String(text == null ? '' : text) }); },
+      click: function (sel) { return rpc('dom', { action: 'click', selector: String(sel) }); },
+      addClass: function (sel, cls) { return rpc('dom', { action: 'addClass', selector: String(sel), value: String(cls) }); },
+      removeClass: function (sel, cls) { return rpc('dom', { action: 'removeClass', selector: String(sel), value: String(cls) }); },
+      attr: function (sel, name) { return rpc('dom', { action: 'attr', selector: String(sel), name: String(name) }); },
+      setAttr: function (sel, name, val) { return rpc('dom', { action: 'setAttr', selector: String(sel), name: String(name), value: String(val == null ? '' : val) }); },
+      count: function (sel) { return rpc('dom', { action: 'count', selector: String(sel) }); },
+      remove: function (sel) { return rpc('dom', { action: 'remove', selector: String(sel) }); }
+    };
+  }
+  function storageApi() {
+    return {
+      get: function (key, def) { need('storage'); return rpc('storage', { action: 'get', key: String(key), hasDef: def !== undefined, def: def === undefined ? null : def }); },
+      set: function (key, val) { need('storage'); return rpc('storage', { action: 'set', key: String(key), val: val === undefined ? null : val }); },
+      del: function (key) { need('storage'); return rpc('storage', { action: 'del', key: String(key) }); },
+      keys: function () { need('storage'); return rpc('storage', { action: 'keys' }) || []; }
+    };
+  }
+  function makeZxt(c) {
+    var api = {
+      id: c.id,
+      name: c.name || '未命名插件',
+      version: c.apiVersion || 1,
+      events: (c.events || []).slice(),
+      command: function (cid, title, run, opts) {
+        need('command');
+        if (typeof cid !== 'string' || !cid.trim()) throw new Error('command：第一个参数 id 必须是非空字符串');
+        if (typeof title !== 'string' || !title.trim()) throw new Error('command：标题必须是非空字符串');
+        if (typeof run !== 'function') throw new Error('command：运行函数必须是 function');
+        var o = (opts && typeof opts === 'object') ? opts : {};
+        commands[cid.trim()] = run;
+        post({ type: 'register-command', cid: cid.trim(), title: title.trim(), sub: String(o.sub || ''), icon: String(o.icon || '') });
+      },
+      on: function (event, handler) {
+        need('hooks');
+        var ev = String(event == null ? '' : event).trim();
+        if (!ev) throw new Error('on：缺少事件名');
+        if (typeof handler !== 'function') throw new Error('on：处理函数必须是 function');
+        if (ev === 'state.change') {
+          if (!hooks[ev]) hooks[ev] = [];
+          hooks[ev].push(handler);
+          post({ type: 'register-hook', event: ev });
+          return;
+        }
+        if (ev !== '*' && (c.events || []).indexOf(ev) < 0) throw new Error('on：未知事件「' + ev + '」，可用：' + (c.events || []).join(' / '));
+        if (!hooks[ev]) hooks[ev] = [];
+        hooks[ev].push(handler);
+        post({ type: 'register-hook', event: ev });
+      },
+      style: function (css) {
+        need('style');
+        var text = String(css == null ? '' : css);
+        if (text) post({ type: 'style', css: text });
+      },
+      toast: function (msg, kind, ms) {
+        need('notify');
+        post({ type: 'toast', msg: String(msg == null ? '' : msg), kind: kind || '', ms: Number(ms) || 0 });
+      },
+      goto: function (view) {
+        need('nav');
+        post({ type: 'goto', view: String(view || 'today') });
+      },
+      call: function (name, args) {
+        var nm = String(name || '');
+        need(WRITE_TOOLS.indexOf(nm) >= 0 ? 'api.write' : 'api.read');
+        return rpc('api', { name: nm, args: (args && typeof args === 'object') ? args : {} });
+      },
+      storage: storageApi(),
+      log: function () {
+        var args = [];
+        for (var i = 0; i < arguments.length; i++) {
+          var v = arguments[i];
+          try { args.push(typeof v === 'object' && v !== null ? JSON.parse(JSON.stringify(v)) : String(v)); } catch (_) { args.push(String(v)); }
+        }
+        post({ type: 'log', args: args });
+      }
+    };
+    if (has('dom')) {
+      api.dom = domApi();
+      api.document = domFacade();
+    }
+    return api;
+  }
+
+  function init(c) {
+    if (cfg) return;
+    cfg = c;
+    try {
+      var zxt = makeZxt(c);
+      var domOn = has('dom');
+      var values = SHADOW_KEYS.map(function (k) {
+        if (domOn && k === 'document') return zxt.document;
+        if (domOn && k === 'localStorage') {
+          return {
+            getItem: function (k2) { var v = rpc('storage', { action: 'getRaw', key: String(k2) }); return v == null ? null : v; },
+            setItem: function (k2, v2) { rpc('storage', { action: 'setRaw', key: String(k2), val: String(v2) }); },
+            removeItem: function (k2) { rpc('storage', { action: 'del', key: String(k2) }); }
+          };
+        }
+        return undefined;
+      });
+      var fn = new Function('Zxt', ...SHADOW_KEYS, '"use strict";\n' + String(c.code || '') + '\n//# sourceURL=zxt-plugin-' + c.id + '.js');
+      fn.apply(undefined, [zxt].concat(values));
+      post({ type: 'ready' });
+    } catch (e) {
+      post({ type: 'load-error', msg: errMsg(e) });
+    }
+  }
+
+  function runCommand(cid) {
+    var fn = commands[cid];
+    if (typeof fn !== 'function') {
+      post({ type: 'error', where: 'command', msg: '找不到命令：' + cid });
+      return;
+    }
+    try { fn(); } catch (e) { post({ type: 'error', where: 'command', msg: errMsg(e) }); }
+  }
+  function fireEvent(name, data) {
+    var list = (hooks[name] || []).slice();
+    if (name !== 'app.ready' && name !== 'state.change') list = list.concat((hooks['*'] || []).slice());
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](data || {}); } catch (e) { post({ type: 'error', where: 'hook', msg: errMsg(e) }); }
+    }
+  }
+
+  window.addEventListener('message', function (ev) {
+    var d = ev.data;
+    if (!d || d.__zxt !== 1 || typeof d.type !== 'string') return;
+    if (d.type === 'init') { init(d); return; }
+    if (!cfg) return;
+    if (d.type === 'command') runCommand(String(d.cid || ''));
+    else if (d.type === 'event') fireEvent(String(d.name || ''), d.data || {});
+  });
+  /* 沙箱页只主动上报 ready / 错误，不暴露任何全局入口给插件代码 */
+  window.Zxt = undefined;
+  window.ZxtPluginSandbox = undefined;
+})();
+</script>
+</body>
+</html>

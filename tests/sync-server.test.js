@@ -1,4 +1,4 @@
-/* 自建同步服务（tools/zxt-sync-server.ps1）集成测试：node tests/sync-server.test.js
+﻿/* 自建同步服务（tools/zxt-sync-server.ps1）集成测试：node tests/sync-server.test.js
    仅 Windows 运行（起真实 PowerShell 进程，用 fetch 走 HTTP 验最小 WebDAV 协议）。
    检查：OPTIONS / Basic 认证 / MKCOL 状态码 / PUT 新建 201 与更新 204 / ETag / If-Match 412 /
    HEAD / 404 / 路径穿越 / PROPFIND / DELETE / 中文路径 / CORS 头。 */
@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const net = require('net');
+const https = require('https');
 const assert = require('assert');
 const { spawn } = require('child_process');
 
@@ -37,10 +38,13 @@ async function main() {
 
   const port = await freePort();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zxt-dav-'));
+  const auditFile = path.join(dataDir, '..', 'zxt-dav-audit-' + process.pid + '.log');
+  try { fs.rmSync(auditFile, { force: true }); } catch (_) { }
   const base = `http://127.0.0.1:${port}`;
   const auth = 'Basic ' + Buffer.from('tester:secret123').toString('base64');
   const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
-    '-Port', String(port), '-User', 'tester', '-Pass', 'secret123', '-DataDir', dataDir, '-MaxMB', '1', '-Quiet'],
+    '-Port', String(port), '-User', 'tester', '-Pass', 'secret123', '-DataDir', dataDir, '-MaxMB', '1', '-Quiet',
+    '-AuditFile', auditFile, '-MaxAuthFail', '50', '-AuthLockSeconds', '2'],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', d => { out += String(d); });
@@ -162,11 +166,131 @@ async function main() {
     const onDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'zhixingtai', 'zxt-sync.json'), 'utf8'));
     eq(onDisk.payload.note, '第一版', '磁盘上的同步文件内容正确');
 
+    /* 12. v5.92 安全响应头与审计日志 */
+    const secHead = get1.headers;
+    eq(secHead.get('x-content-type-options'), 'nosniff', '响应带 X-Content-Type-Options: nosniff');
+    eq(secHead.get('x-frame-options'), 'DENY', '响应带 X-Frame-Options: DENY');
+    eq(secHead.get('referrer-policy'), 'no-referrer', '响应带 Referrer-Policy');
+    ok(fs.existsSync(auditFile), '审计日志文件已生成');
+    const auditTxt = fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8') : '';
+    ok(auditTxt.indexOf('\ttester\tPUT\t') >= 0, '审计日志记录已认证用户与方法');
+    ok(auditTxt.indexOf('\t401\t') >= 0 && auditTxt.indexOf('secret123') < 0, '审计日志记录 401 且不泄露密码');
+    const longUrl = base + '/zhixingtai/' + 'a'.repeat(1200);
+    eq((await fetch(longUrl, { headers: { Authorization: auth } })).status, 414, '超长 URL 返回 414');
+
+    /* 13. v5.92 多用户隔离 + 登录失败限速/临时锁定 */
+    const port2 = await freePort();
+    const dataDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'zxt-dav-multi-'));
+    const audit2 = path.join(dataDir2, '..', 'zxt-dav-audit-multi-' + process.pid + '.log');
+    try { fs.rmSync(audit2, { force: true }); } catch (_) { }
+    const base2 = `http://127.0.0.1:${port2}`;
+    const aliceAuth = 'Basic ' + Buffer.from('alice:alicepw').toString('base64');
+    const bobAuth = 'Basic ' + Buffer.from('bob:bobpass').toString('base64');
+    const child2 = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+      '-Port', String(port2), '-Users', 'alice:alicepw,bob:bobpass', '-DataDir', dataDir2, '-MaxMB', '1', '-Quiet',
+      '-AuditFile', audit2, '-MaxAuthFail', '3', '-AuthLockSeconds', '2'],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out2 = '';
+    child2.stdout.on('data', d => { out2 += String(d); });
+    child2.stderr.on('data', d => { out2 += String(d); });
+    try {
+      let up2 = false;
+      for (let i = 0; i < 80; i++) {
+        try { const r = await fetch(base2 + '/', { method: 'OPTIONS' }); if (r.status === 204) { up2 = true; break; } } catch (_) { }
+        if (child2.exitCode !== null) break;
+        await sleep(250);
+      }
+      ok(up2, '多用户服务已启动：' + out2.slice(0, 300));
+      eq((await fetch(base2 + '/zhixingtai/', { method: 'MKCOL', headers: { Authorization: aliceAuth } })).status, 201, 'alice 建自己的同步目录 201');
+      eq((await fetch(base2 + '/zhixingtai/a.json', { method: 'PUT', headers: { Authorization: aliceAuth }, body: '{"who":"alice"}' })).status, 201, 'alice 写入自己的文件 201');
+      eq((await fetch(base2 + '/zhixingtai/a.json', { headers: { Authorization: bobAuth } })).status, 404, 'bob 看不到 alice 的文件（目录隔离）');
+      eq((await fetch(base2 + '/users/alice/zhixingtai/a.json', { headers: { Authorization: bobAuth } })).status, 404, 'bob 不能通过 users/ 路径越权读 alice');
+      eq((await fetch(base2 + '/zhixingtai/', { method: 'MKCOL', headers: { Authorization: bobAuth } })).status, 201, 'bob 建自己的同步目录 201');
+      eq((await fetch(base2 + '/zhixingtai/b.json', { method: 'PUT', headers: { Authorization: bobAuth }, body: '{"who":"bob"}' })).status, 201, 'bob 写入自己的文件 201');
+      const pa = await fetch(base2 + '/zhixingtai/', { method: 'PROPFIND', headers: { Authorization: aliceAuth, Depth: '1' } });
+      const pax = await pa.text();
+      ok(pax.indexOf('a.json') >= 0 && pax.indexOf('b.json') < 0, 'alice 的 PROPFIND 只列自己的文件');
+      eq((await fetch(base2 + '/zhixingtai/..%2f..%2fusers%2fbob%2fzhixingtai%2fb.json', { headers: { Authorization: aliceAuth } })).status, 400, 'alice 编码路径穿越被拦 400');
+      ok(fs.existsSync(path.join(dataDir2, 'users', 'alice', 'zhixingtai', 'a.json')), 'alice 文件落在 users\\alice 下');
+      ok(fs.existsSync(path.join(dataDir2, 'users', 'bob', 'zhixingtai', 'b.json')), 'bob 文件落在 users\\bob 下');
+
+      /* 连续 3 次错密码 → 第 4 次即使密码正确也 429，等待解锁后恢复 */
+      const badH = { Authorization: 'Basic ' + Buffer.from('alice:wrong').toString('base64') };
+      eq((await fetch(base2 + '/zhixingtai/a.json', { headers: badH })).status, 401, '错密码第 1 次 401');
+      eq((await fetch(base2 + '/zhixingtai/a.json', { headers: badH })).status, 401, '错密码第 2 次 401');
+      eq((await fetch(base2 + '/zhixingtai/a.json', { headers: badH })).status, 401, '错密码第 3 次 401');
+      const locked = await fetch(base2 + '/zhixingtai/a.json', { headers: { Authorization: aliceAuth } });
+      eq(locked.status, 429, '连续失败达到阈值后即使密码正确也先 429 锁定');
+      ok(Number(locked.headers.get('retry-after')) > 0, '429 带 Retry-After');
+      ok((locked.headers.get('access-control-allow-origin')) === '*', '429 仍带 CORS 头');
+      await sleep(2300);
+      eq((await fetch(base2 + '/zhixingtai/a.json', { headers: { Authorization: aliceAuth } })).status, 200, '锁定过期后正确密码恢复 200');
+      eq((await fetch(base2 + '/zhixingtai/a.json', { headers: { Authorization: bobAuth } })).status, 404, 'bob 仍隔离不受影响');
+      const audit2Txt = fs.existsSync(audit2) ? fs.readFileSync(audit2, 'utf8') : '';
+      ok(audit2Txt.indexOf('\talice\tGET\t') >= 0 && audit2Txt.indexOf('\t429\t') >= 0, '多用户审计日志含用户名与 429 锁定记录');
+    } finally {
+      try { child2.kill(); } catch (_) { }
+      await sleep(400);
+      try { fs.rmSync(dataDir2, { recursive: true, force: true }); } catch (_) { }
+      try { fs.rmSync(audit2, { force: true }); } catch (_) { }
+    }
+
+    /* 14. v5.92 HTTPS（PFX 自签证书）：TLS 握手 + HSTS + 读写往返 */
+    const pfx = path.join(__dirname, 'fixtures', 'sync-test.pfx');
+    ok(fs.existsSync(pfx), '测试用自签 PFX 证书存在');
+    if (fs.existsSync(pfx)) {
+      const port3 = await freePort();
+      const dataDir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'zxt-dav-tls-'));
+      const audit3 = path.join(dataDir3, '..', 'zxt-dav-audit-tls-' + process.pid + '.log');
+      try { fs.rmSync(audit3, { force: true }); } catch (_) { }
+      const child3 = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+        '-Port', String(port3), '-User', 'tester', '-Pass', 'secret123', '-DataDir', dataDir3, '-MaxMB', '1', '-Quiet',
+        '-TlsCertPath', pfx, '-TlsCertPassword', 'testpass123', '-AuditFile', audit3],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out3 = '';
+      child3.stdout.on('data', d => { out3 += String(d); });
+      child3.stderr.on('data', d => { out3 += String(d); });
+      const tlsReq = (method, urlPath, headers, body) => new Promise((resolve, reject) => {
+        const h = Object.assign({}, headers || {});
+        if (body) h['Content-Length'] = Buffer.byteLength(body);
+        const req = https.request({ host: '127.0.0.1', port: port3, method, path: urlPath, rejectUnauthorized: false, headers: h }, (r) => {
+          const chunks = [];
+          r.on('data', c => chunks.push(c));
+          r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', reject);
+        if (body) req.write(body);
+        req.end();
+      });
+      try {
+        let up3 = false;
+        for (let i = 0; i < 80; i++) {
+          try { const r = await tlsReq('OPTIONS', '/'); if (r.status === 204) { up3 = true; break; } } catch (_) { }
+          if (child3.exitCode !== null) break;
+          await sleep(250);
+        }
+        ok(up3, 'HTTPS 服务已启动并完成 TLS 握手：' + out3.slice(0, 300));
+        const tOpt = await tlsReq('OPTIONS', '/');
+        ok((tOpt.headers['strict-transport-security'] || '').indexOf('max-age=') >= 0, 'HTTPS 响应带 HSTS');
+        eq((await tlsReq('MKCOL', '/zhixingtai/', { Authorization: auth })).status, 201, 'HTTPS MKCOL 201');
+        eq((await tlsReq('PUT', '/zhixingtai/tls.json', { Authorization: auth }, '{"tls":true}')).status, 201, 'HTTPS PUT 201');
+        const tGet = await tlsReq('GET', '/zhixingtai/tls.json', { Authorization: auth });
+        eq(tGet.status, 200, 'HTTPS GET 200');
+        eq(tGet.text, '{"tls":true}', 'HTTPS GET 读回原文');
+      } finally {
+        try { child3.kill(); } catch (_) { }
+        await sleep(400);
+        try { fs.rmSync(dataDir3, { recursive: true, force: true }); } catch (_) { }
+        try { fs.rmSync(audit3, { force: true }); } catch (_) { }
+      }
+    }
+
     console.log(`自建同步服务测试全部通过（${n} 项断言）`);
   } finally {
     try { child.kill(); } catch (_) { }
     await sleep(400);
     try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (_) { }
+    try { fs.rmSync(auditFile, { force: true }); } catch (_) { }
   }
 }
 

@@ -10,12 +10,42 @@
      5. 顶部实时时钟，让窗口看起来是个应用而不是网页
    ============================================================ */
 (function () {
-  const bridge = (window.chrome && window.chrome.webview) ? window.chrome.webview : null;
+  /* 跨平台桌面版（Electron）可能没有 window.chrome.webview，用 preload 暴露的 zxtNative 兜底 */
+  const nativeBridge = window.zxtNative || null;
+  const bridge = (window.chrome && window.chrome.webview) ? window.chrome.webview : nativeBridge;
   const isDesktop = !!bridge;
   window.ZXT_DESKTOP = isDesktop;
   if (!isDesktop) return;
 
+  /* 跨平台版（Electron preload）把外壳配置放在只读的 zxtInit 里；拷成可写全局，
+     这样换令牌后 window.ZXT_MCP_URL 等还能被 desktop.js 更新（C# 外壳原本就是可写全局）。 */
+  if (window.zxtInit && !window.zxtNativeApplied) {
+    try {
+      const zi = window.zxtInit;
+      window.ZXT_VERSION = String(zi.version || window.ZXT_VERSION || '');
+      window.ZXT_MCP_URL = String(zi.mcpUrl || '');
+      window.ZXT_MCP_AUDIT = String(zi.mcpAudit || '');
+      window.ZXT_MCP_CONFIG = String(zi.mcpConfig || '');
+      window.ZXT_MCP_STDIO = String(zi.mcpStdio || '');
+      window.ZXT_PLUGIN_BRIDGE = String(zi.pluginBridge || '');
+      window.ZXT_PLUGIN_TOKEN = String(zi.pluginToken || '');
+      window.ZXT_PLATFORM = String(zi.platform || '');
+      window.zxtNativeApplied = true;
+    } catch (_) { }
+  }
+
   const send = (s) => { try { bridge.postMessage(s); } catch (_) { } };
+
+  /* 跨平台版用 Electron 的原生拖拽区（-webkit-app-region），双击最大化交给系统处理 */
+  const isNativeShell = !!nativeBridge && !(window.chrome && window.chrome.webview && window.chrome.webview !== nativeBridge);
+  if (isNativeShell) {
+    try {
+      const st = document.createElement('style');
+      st.id = 'zxtNativeDragCss';
+      st.textContent = '.winbar{-webkit-app-region:drag;user-select:none}.winbar button,.winbar .wb-btn{-webkit-app-region:no-drag}';
+      (document.head || document.documentElement).appendChild(st);
+    } catch (_) { }
+  }
 
   const where = document.getElementById('verWhere');
   if (where) where.textContent = '桌面版';
@@ -59,11 +89,13 @@
   const startDrag = (e) => {
     if (e.button !== 0) return;
     if (e.target.closest('.wb-btn')) return;
+    if (isNativeShell) return; /* 拖拽交给 Electron 原生拖拽区 */
     send('drag');
   };
   bar.addEventListener('mousedown', startDrag);
   bar.addEventListener('dblclick', (e) => {
     if (e.target.closest('.wb-btn')) return;
+    if (isNativeShell) return; /* Electron 的拖拽区双击由系统最大化/还原 */
     send('max');
   });
 

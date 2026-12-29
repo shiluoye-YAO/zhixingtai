@@ -43,7 +43,12 @@ internal class LocalServer
 
 	private DateTime writeRateAt = DateTime.UtcNow;
 
-	private const string ApiVersion = "5.91";
+	private const string ApiVersion = "5.92";
+
+	/* v5.92：插件沙箱专用本机桥令牌（每次启动随机生成，只注入主页面，沙箱 iframe 初始化时由主页面传给它） */
+	public string PluginToken { get; private set; }
+
+	public string PluginBridgeUrl => "http://127.0.0.1:" + Port + "/__plugin";
 
 	/* v5.87：/api 与 /mcp 的请求体上限（4 MB）；超过直接 413，不去分配超大缓冲区 */
 	private const int MaxApiBody = 4194304;
@@ -156,6 +161,7 @@ internal class LocalServer
 		root = appRoot;
 		McpToken = LoadMcpToken();
 		McpReadOnly = LoadMcpReadOnly();
+		PluginToken = NewMcpToken();
 	}
 
 	private static string NewMcpToken()
@@ -380,7 +386,23 @@ internal class LocalServer
 					}
 					return;
 				}
+				if (result > 524288 && capPath == "/__plugin/call")
+				{
+					Write(s, 413, "Payload Too Large", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"插件桥请求体太大（上限 512 KB）\"}"), null);
+					return;
+				}
 				byte[] body = ReadBody(s, result);
+				/* v5.92：插件沙箱页和同步桥不检查 Origin（沙箱 iframe 的 Origin 是 null），桥用随机令牌校验 */
+				if (capPath == "/__plugin/sandbox.html")
+				{
+					PluginSandbox(s, text2);
+					return;
+				}
+				if (capPath == "/__plugin/call")
+				{
+					PluginCall(s, text2, body);
+					return;
+				}
 				if (dictionary.TryGetValue("Origin", out var value) && !string.IsNullOrEmpty(value))
 				{
 					bool flag = false;
@@ -1784,7 +1806,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.91\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.92\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}
@@ -2729,6 +2751,86 @@ internal class LocalServer
 		Write(s, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(s2), null);
 	}
 
+	/* v5.92：把 app/sandbox.html 用独立的严格 CSP 发出去（只允许内联脚本 + 只连本机插件桥） */
+	private void PluginSandbox(NetworkStream s, string method)
+	{
+		if (method != "GET" && method != "HEAD")
+		{
+			Write(s, 405, "Method Not Allowed", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("method not allowed"), null);
+			return;
+		}
+		try
+		{
+			string path = Path.Combine(root, "sandbox.html");
+			string html = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "<!doctype html><meta charset=\"utf-8\"><body>sandbox.html 不存在</body>";
+			Dictionary<string, string> extra = new Dictionary<string, string>
+			{
+				["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src http://127.0.0.1:" + Port + "; base-uri 'none'; form-action 'none'",
+				["X-Frame-Options"] = "OMIT"
+			};
+			Write(s, 200, "OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html), extra);
+		}
+		catch (Exception ex)
+		{
+			Write(s, 500, "Internal Server Error", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("sandbox error: " + ex.Message), null);
+		}
+	}
+
+	/* v5.92：插件沙箱的同步桥 —— 校验随机令牌后交给主页面里的 UserPlugins.bridge（它会再查一遍插件权限） */
+	private void PluginCall(NetworkStream s, string method, byte[] body)
+	{
+		if (method != "POST")
+		{
+			Write(s, 405, "Method Not Allowed", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"只接受 POST\"}"), null);
+			return;
+		}
+		try
+		{
+			if (body == null || body.Length == 0)
+			{
+				Write(s, 400, "Bad Request", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"请求体为空\"}"), null);
+				return;
+			}
+			JavaScriptSerializer ser = new JavaScriptSerializer();
+			ser.MaxJsonLength = 1048576;
+			Dictionary<string, object> d = ser.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(body));
+			if (d == null || !d.ContainsKey("t") || Convert.ToString(d["t"]) != PluginToken)
+			{
+				Write(s, 403, "Forbidden", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"插件桥令牌无效\"}"), null);
+				return;
+			}
+			string id = d.ContainsKey("id") ? Convert.ToString(d["id"]) : "";
+			if (string.IsNullOrEmpty(id) || id.Length > 80)
+			{
+				Write(s, 400, "Bad Request", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"插件 id 不合法\"}"), null);
+				return;
+			}
+			Dictionary<string, object> req = null;
+			if (d.ContainsKey("req") && d["req"] is Dictionary<string, object>)
+			{
+				req = (Dictionary<string, object>)d["req"];
+			}
+			else
+			{
+				req = new Dictionary<string, object>();
+			}
+			req["id"] = id;
+			string payload = ser.Serialize(req);
+			string raw = ((AppBridge == null) ? null : AppBridge("__plugin", payload));
+			if (string.IsNullOrEmpty(raw) || raw == "null")
+			{
+				raw = "{\"ok\":false,\"error\":\"插件桥没有返回结果\"}";
+			}
+			Write(s, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(raw), null);
+		}
+		catch (Exception ex)
+		{
+			JavaScriptSerializer ser2 = new JavaScriptSerializer();
+			string err = "{\"ok\":false,\"error\":" + ser2.Serialize("插件桥异常：" + ex.Message) + "}";
+			Write(s, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(err), null);
+		}
+	}
+
 	private static void Write(NetworkStream s, int code, string status, string ctype, byte[] body, Dictionary<string, string> extra)
 	{
 		StringBuilder stringBuilder = new StringBuilder();
@@ -2744,12 +2846,19 @@ internal class LocalServer
 		stringBuilder.Append("Cache-Control: no-store\r\n");
 		stringBuilder.Append("X-Content-Type-Options: nosniff\r\n");
 		stringBuilder.Append("Referrer-Policy: no-referrer\r\n");
-		stringBuilder.Append("X-Frame-Options: SAMEORIGIN\r\n");
+		if (extra == null || !extra.ContainsKey("X-Frame-Options"))
+		{
+			stringBuilder.Append("X-Frame-Options: SAMEORIGIN\r\n");
+		}
 		stringBuilder.Append("Connection: close\r\n");
 		if (extra != null)
 		{
 			foreach (string key in extra.Keys)
 			{
+				if (key == "X-Frame-Options" && extra[key] == "OMIT")
+				{
+					continue;
+				}
 				stringBuilder.Append(key).Append(": ").Append(extra[key])
 					.Append("\r\n");
 			}

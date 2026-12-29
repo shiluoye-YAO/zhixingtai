@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -180,7 +181,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.91") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.92") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -379,7 +380,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.91\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.92\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);
@@ -500,8 +501,9 @@ class RestLab
         body = Req("POST", "/mcp?t=" + oldToken, "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"}", null, null, out st, out meta);
         Check(st == 401, "旧 MCP 地址同样 401", st.ToString());
         body = Req("POST", "/mcp?t=" + newToken, "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"initialize\"}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"version\":\"5.91\"") >= 0, "新 MCP 地址可用（版本 5.91）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
+        Check(st == 200 && body.IndexOf("\"version\":\"5.92\"") >= 0, "新 MCP 地址可用（版本 5.92）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
         TestUpdater();
+        TestUpdaterRollback(srvType.Assembly.GetType("Zhixingtai.Updater"));
     }
 
     /* ==== v5.90：安装包检查更新 / 一键升级（本机 stub HTTP 服务，不走外网） ==== */
@@ -601,10 +603,10 @@ class RestLab
     static void TestUpdater()
     {
         Type upd = srvType.Assembly.GetType("Zhixingtai.Updater");
-        Check(upd != null, "Updater 类型存在（外壳 5.91）", "");
+        Check(upd != null, "Updater 类型存在（外壳 5.92）", "");
         if (upd == null) return;
         string curVer = (string)CallStatic(upd, "CurrentVersionText");
-        Check(curVer == "5.91", "CurrentVersionText 读程序集版本 = 5.91", curVer);
+        Check(curVer == "5.92", "CurrentVersionText 读程序集版本 = 5.92", curVer);
         /* 更新测试夹具用「比当前程序集更高的版本」，以后 bump 版本不用再手改这里 */
         string[] cvp = curVer.Split('.');
         int cMajor = int.Parse(cvp[0]), cMinor = int.Parse(cvp[1]);
@@ -731,6 +733,93 @@ class RestLab
             stub.Stop();
             Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", oldApi);
             try { string ud = Path.Combine(Path.GetTempPath(), "zxt-update"); if (Directory.Exists(ud)) Directory.Delete(ud, true); } catch { }
+        }
+    }
+
+    /* ==== v5.92：ApplyScript 真实破坏性回滚实测（临时目录，绝不碰真实安装目录） ==== */
+    static string ReadTextOrEmpty(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : ""; } catch { return ""; }
+    }
+
+    static void TestUpdaterRollback(Type upd)
+    {
+        FieldInfo af = upd.GetField("ApplyScript", BindingFlags.NonPublic | BindingFlags.Static);
+        string script = af == null ? null : (string)af.GetRawConstantValue();
+        Check(script != null && script.IndexOf("ROLLBACK 已恢复") >= 0, "ApplyScript 反射可取", af == null ? "field missing" : "");
+        if (script == null) return;
+        string baseDir = Path.Combine(Path.GetTempPath(), "zxt-rollback-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            /* 1) 破坏性失败：目标里 app\index.html 是目录，升级包里同名是文件 → robocopy 退出码 7（含 mismatch 位） */
+            string failBase = Path.Combine(baseDir, "fail");
+            string target = Path.Combine(failBase, "target");
+            string stage = Path.Combine(failBase, "stage");
+            string backup = Path.Combine(failBase, "backup");
+            string log = Path.Combine(failBase, "update.log");
+            Directory.CreateDirectory(Path.Combine(target, "app", "index.html"));
+            Directory.CreateDirectory(Path.Combine(target, "legacy"));
+            File.WriteAllText(Path.Combine(target, "app", "index.html", "old-index.txt"), "OLD-INDEX", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(target, "app", "keep.txt"), "OLD-KEEP", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(target, "legacy", "old.dll"), "OLD-DLL", Encoding.UTF8);
+            Directory.CreateDirectory(Path.Combine(stage, "app"));
+            Directory.CreateDirectory(Path.Combine(stage, "legacy"));
+            File.WriteAllText(Path.Combine(stage, "app", "index.html"), "NEW-INDEX", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(stage, "app", "keep.txt"), "NEW-KEEP", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(stage, "app", "new-only.txt"), "NEW-ONLY", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(stage, "legacy", "old.dll"), "NEW-DLL", Encoding.UTF8);
+            string ps1 = Path.Combine(failBase, "apply-update-test.ps1");
+            File.WriteAllText(ps1, script, new UTF8Encoding(true));
+            string args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1 + "\" -OldPid 0 -Stage \"" + stage + "\" -Target \"" + target + "\" -Backup \"" + backup + "\" -Exe \"" + Path.Combine(failBase, "no-such-exe.exe") + "\" -Log \"" + log + "\" -NewVersion \"9.9.9\"";
+            ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", args);
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.WindowStyle = ProcessWindowStyle.Hidden;
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            Process p = Process.Start(psi);
+            bool exited = p.WaitForExit(90000);
+            sw.Stop();
+            if (!exited) { try { p.Kill(); } catch { } }
+            Check(exited, "失败回滚脚本在 90 秒内结束", sw.ElapsedMilliseconds + " ms");
+            string logText = ReadTextOrEmpty(log);
+            Check(logText.IndexOf("FAIL 覆盖失败") >= 0, "真实覆盖失败被识别（robocopy 冲突不再被当成成功）", logText.Length > 180 ? logText.Substring(logText.Length - 180) : logText);
+            Check(logText.IndexOf("ROLLBACK 已恢复到升级前版本") >= 0, "触发真实回滚并成功", "");
+            Check(ReadTextOrEmpty(Path.Combine(target, "app", "keep.txt")) == "OLD-KEEP", "被覆盖的旧文件恢复为旧内容", ReadTextOrEmpty(Path.Combine(target, "app", "keep.txt")));
+            Check(ReadTextOrEmpty(Path.Combine(target, "legacy", "old.dll")) == "OLD-DLL", "旧目录里的文件恢复为旧内容", ReadTextOrEmpty(Path.Combine(target, "legacy", "old.dll")));
+            Check(ReadTextOrEmpty(Path.Combine(target, "app", "index.html", "old-index.txt")) == "OLD-INDEX" && Directory.Exists(Path.Combine(target, "app", "index.html")), "冲突的旧目录仍在且内容完好", "");
+            Check(!File.Exists(Path.Combine(target, "app", "new-only.txt")), "回滚清掉了半途写入的新文件（/MIR 清理）", "");
+            Check(File.Exists(Path.Combine(backup, "app", "keep.txt")) && File.Exists(Path.Combine(backup, "legacy", "old.dll")), "升级前已完整备份到 Backup", "");
+            Check(logText.IndexOf("RESTART-FAIL") >= 0, "重启失败被记录且不影响回滚结果", "");
+
+            /* 2) 正常升级成功：新文件覆盖、旧备份保留、不再误报 FAIL */
+            string okBase = Path.Combine(baseDir, "ok");
+            string t2 = Path.Combine(okBase, "target");
+            string s2 = Path.Combine(okBase, "stage");
+            string b2 = Path.Combine(okBase, "backup");
+            string l2 = Path.Combine(okBase, "update.log");
+            Directory.CreateDirectory(t2);
+            Directory.CreateDirectory(s2);
+            File.WriteAllText(Path.Combine(t2, "app.txt"), "OLD", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(s2, "app.txt"), "NEW", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(s2, "added.txt"), "ADDED", Encoding.UTF8);
+            string ps2 = Path.Combine(okBase, "apply-update-test.ps1");
+            File.WriteAllText(ps2, script, new UTF8Encoding(true));
+            string args2 = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps2 + "\" -OldPid 0 -Stage \"" + s2 + "\" -Target \"" + t2 + "\" -Backup \"" + b2 + "\" -Exe \"" + Path.Combine(okBase, "no-such-exe.exe") + "\" -Log \"" + l2 + "\" -NewVersion \"9.9.9\"";
+            ProcessStartInfo psi2 = new ProcessStartInfo("powershell.exe", args2);
+            psi2.UseShellExecute = false;
+            psi2.CreateNoWindow = true;
+            psi2.WindowStyle = ProcessWindowStyle.Hidden;
+            Process p2 = Process.Start(psi2);
+            bool exited2 = p2.WaitForExit(30000);
+            if (!exited2) { try { p2.Kill(); } catch { } }
+            string log2 = ReadTextOrEmpty(l2);
+            Check(exited2 && log2.IndexOf("OK 已升级到 v9.9.9") >= 0 && log2.IndexOf("FAIL 覆盖失败") < 0, "正常路径仍判定成功（exit 1/2/3 不被误判失败）", log2.Replace("\r", " ").Replace("\n", " / "));
+            Check(ReadTextOrEmpty(Path.Combine(t2, "app.txt")) == "NEW" && ReadTextOrEmpty(Path.Combine(t2, "added.txt")) == "ADDED", "正常路径新文件覆盖到位", "");
+            Check(ReadTextOrEmpty(Path.Combine(b2, "app.txt")) == "OLD", "正常路径也保留升级前备份", "");
+        }
+        finally
+        {
+            try { if (Directory.Exists(baseDir)) Directory.Delete(baseDir, true); } catch { }
         }
     }
 

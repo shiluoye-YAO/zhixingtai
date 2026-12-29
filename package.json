@@ -1,0 +1,80 @@
+{
+  "name": "zhixingtai-desktop",
+  "version": "5.92.0",
+  "description": "知行台跨平台桌面版（Linux / macOS / Windows）：Electron 外壳 + 同一套 app/ 网页层 + 纯 Node 本机服务",
+  "main": "desktop/main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "shiluoye-YAO",
+  "scripts": {
+    "start": "electron .",
+    "test:server": "node tests/desktop-server.test.js",
+    "dist:linux": "electron-builder --linux",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.zhixingtai.desktop",
+    "productName": "Zhixingtai",
+    "copyright": "Copyright © 2026 shiluoye-YAO",
+    "artifactName": "Zhixingtai-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist/desktop",
+      "buildResources": "desktop/build"
+    },
+    "files": [
+      "desktop/**/*",
+      "app/**/*",
+      "!app/js/keys.local.js",
+      "app.ico",
+      "package.json",
+      "!desktop/.data/**",
+      "!desktop/build/**"
+    ],
+    "asar": true,
+    "linux": {
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
+      "category": "Utility",
+      "executableName": "zhixingtai",
+      "icon": "desktop/build/icon.png",
+      "synopsis": "知行台桌面版",
+      "description": "日程、任务、习惯、记账、倒数日与 AI 助手一体的本地桌面效率工具",
+      "syncDesktopName": true
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "desktop/build/icon.png",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "用于语音听写与朗读",
+        "NSScreenCaptureUsageDescription": "用于截屏识别",
+        "LSMinimumSystemVersion": "11.0"
+      },
+      "identity": null
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "desktop/build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "desktopName": "zhixingtai.desktop"
+}

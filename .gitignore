@@ -10,6 +10,10 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
+# 跨平台桌面版依赖与测试数据
+node_modules/
+desktop/.data/
+
 # 打包产物
 *.zip
 dist/

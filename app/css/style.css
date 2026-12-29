@@ -3718,3 +3718,7 @@ input:focus,textarea:focus,select:focus{border-color:color-mix(in srgb,var(--acc
 .upd-notes .upd-ul li,.upd-notes .upd-ol li{margin:2px 0}
 .upd-notes code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;padding:1px 5px;border-radius:5px;background:var(--panel);border:1px solid var(--line)}
 .upd-notes a{color:var(--accent);text-decoration:underline;word-break:break-all}
+.upd-notes .upd-code{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);overflow:auto;white-space:pre;line-height:1.6}
+.upd-notes .upd-code code{padding:0;border:0;background:none;font-size:12px;white-space:pre}
+.upd-notes .upd-q{margin:4px 0 8px;padding:2px 0 2px 10px;border-left:3px solid var(--line);color:var(--muted)}
+.upd-notes .upd-hr{border:0;border-top:1px solid var(--line);margin:10px 0}

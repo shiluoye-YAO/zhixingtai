@@ -434,6 +434,17 @@ internal class MainForm : Form
 			catch
 			{
 			}
+			try
+			{
+				/* v5.92：插件沙箱桥地址与随机令牌（只注入主页面，沙箱 iframe 由主页面通过 postMessage 拿到） */
+				if (Server != null && !string.IsNullOrEmpty(Server.PluginToken))
+				{
+					await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("window.ZXT_PLUGIN_BRIDGE='" + Server.PluginBridgeUrl + "';window.ZXT_PLUGIN_TOKEN='" + Server.PluginToken + "';");
+				}
+			}
+			catch
+			{
+			}
 			view.CoreWebView2.Navigate("https://zhixingtai.app/index.html?desktop=1&px=" + Uri.EscapeDataString(proxyUrl));
 			if (StartHidden)
 			{
@@ -1673,6 +1684,12 @@ internal class MainForm : Form
 		if (tool == "__tools")
 		{
 			script = "window.ZxtApi?window.ZxtApi.tools:null";
+		}
+		else if (tool == "__plugin")
+		{
+			/* v5.92：插件沙箱同步桥 → 主页面 UserPlugins.bridge（宿主侧再校验一次权限） */
+			/* UserPlugins 是顶层 const，不是 window 的属性；必须直接判断标识符是否存在（typeof 对未声明变量安全） */
+			script = "(function(){try{return (typeof UserPlugins!=='undefined'&&UserPlugins.bridge)?UserPlugins.bridge(" + (string.IsNullOrWhiteSpace(argsJson) ? "{}" : argsJson) + "):{ok:false,error:'插件沙箱未加载'};}catch(e){return {ok:false,error:String(e&&e.message||e)};}})()";
 		}
 		else
 		{

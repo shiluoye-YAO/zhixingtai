@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -33,3 +34,71 @@ jobs:
       - name: 跑全套测试（Node 单元测试含 zxt 命令行 + 编译 C# 外壳 + RestLab 本地服务集成）
         shell: pwsh
         run: ./tools/test-all.ps1
+
+  desktop-linux:
+    name: 桌面版打包（Linux AppImage / tar.gz）
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安装 AppImage 运行库（构建工具需要 FUSE，装不上也不阻塞）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2 || sudo apt-get install -y libfuse2t64 || true
+      - name: 安装 Electron 打包依赖
+        run: npm install --no-audit --no-fund
+      - name: 打包 Linux x64（AppImage + tar.gz）
+        run: npm run dist:linux
+      - name: 上传工作流产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhixingtai-linux
+          path: |
+            dist/desktop/*.AppImage
+            dist/desktop/*.tar.gz
+          if-no-files-found: error
+      - name: 打标签时把 Linux 包传到 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "知行台 $TAG" --notes "知行台 $TAG" --latest
+          gh release upload "$TAG" dist/desktop/*.AppImage dist/desktop/*.tar.gz --clobber
+
+  desktop-macos:
+    name: 桌面版打包（macOS x64 + arm64，dmg / zip）
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安装 Electron 打包依赖
+        run: npm install --no-audit --no-fund
+      - name: 打包 macOS（Intel x64 + Apple Silicon arm64，未签名）
+        run: npm run dist:mac -- --x64 --arm64
+      - name: 上传工作流产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhixingtai-macos
+          path: |
+            dist/desktop/*.dmg
+            dist/desktop/*.zip
+          if-no-files-found: error
+      - name: 打标签时把 macOS 包传到 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "知行台 $TAG" --notes "知行台 $TAG" --latest
+          gh release upload "$TAG" dist/desktop/*.dmg dist/desktop/*.zip --clobber
