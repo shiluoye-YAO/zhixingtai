@@ -43,7 +43,7 @@ internal class LocalServer
 
 	private DateTime writeRateAt = DateTime.UtcNow;
 
-	private const string ApiVersion = "5.96";
+	private const string ApiVersion = "5.97";
 
 	/* v5.92：插件沙箱专用本机桥令牌（每次启动随机生成，只注入主页面，沙箱 iframe 初始化时由主页面传给它） */
 	public string PluginToken { get; private set; }
@@ -1806,7 +1806,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.96\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.97\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}

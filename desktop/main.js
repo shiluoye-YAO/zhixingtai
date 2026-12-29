@@ -17,7 +17,7 @@ const updater = require('./updater');
 
 const APP_NAME = 'Zhixingtai';
 const DISPLAY_NAME = '知行台';
-const VERSION = '5.96';
+const VERSION = '5.97';
 const REPO_OWNER = 'shiluoye-YAO';
 const REPO_NAME = 'zhixingtai';
 const APP_ROOT = path.resolve(__dirname, '..', 'app');
@@ -209,9 +209,20 @@ function startTts(text, rate, voice, volume) {
 function pauseTts() { if (tts && tts.child && process.platform !== 'win32') { try { tts.child.kill('SIGSTOP'); } catch (_) { } } }
 function resumeTts() { if (tts && tts.child && process.platform !== 'win32') { try { tts.child.kill('SIGCONT'); } catch (_) { } } }
 
-/* ---------- 更新检查（Linux AppImage / macOS .app / Windows nsis 与便携版可自动覆盖升级；其它形态只打开发布页） ---------- */
+/* ---------- 更新检查（Linux AppImage / Linux tar.gz 解压版 / macOS .app / Windows nsis 与便携版可自动覆盖升级；其它形态只打开发布页） ---------- */
 function updateMode() {
   return updater.detectUpdateMode(process.platform, process.env, app.isPackaged);
+}
+function linuxAppDir() {
+  if (process.platform !== 'linux') return '';
+  try {
+    const exe = app.getPath('exe');
+    const dir = updater.resolveLinuxDir(exe);
+    if (!dir) return '';
+    if (!fs.existsSync(path.join(dir, 'resources', 'app.asar'))) return '';
+    if (!fs.existsSync(path.join(dir, path.basename(exe)))) return '';
+    return dir;
+  } catch (_) { return ''; }
 }
 function macAppBundle() {
   if (process.platform !== 'darwin') return '';
@@ -242,6 +253,9 @@ async function checkUpdate() {
     if (mode === 'macos') {
       const bundle = macAppBundle();
       autoApply = !!(picked && bundle && updater.isWritableDir(path.dirname(bundle)));
+    } else if (mode === 'linuxdir') {
+      const dir = linuxAppDir();
+      autoApply = !!(picked && dir && updater.isWritableDir(path.dirname(dir)));
     }
     return {
       ok: true, current: VERSION, latest, hasUpdate: updater.cmpVer(latest, VERSION) > 0, name: j.name || '', notes: j.body || '', publishedAt: j.published_at || '', htmlUrl: j.html_url || '',
@@ -518,10 +532,15 @@ async function onPageMessage(raw) {
       try {
         const mode = info.assetMode;
         let bundle = '';
+        let linuxDir = '';
         if (mode === 'macos') {
           bundle = macAppBundle();
           if (!bundle) throw new Error('找不到 macOS 应用包路径，已取消自动升级');
           if (!updater.isWritableDir(path.dirname(bundle))) throw new Error('应用所在目录不可写，已取消自动升级');
+        } else if (mode === 'linuxdir') {
+          linuxDir = linuxAppDir();
+          if (!linuxDir) throw new Error('找不到 Linux 应用目录，已取消自动升级');
+          if (!updater.isWritableDir(path.dirname(linuxDir))) throw new Error('应用所在目录不可写，已取消自动升级');
         }
         const asset = { name: info.assetName, url: info.assetUrl, apiUrl: info.assetApiUrl, size: info.assetSize, digest: info.assetDigest };
         if (mode === 'appimage') dest = updater.appImageUpdatePath(process.env.APPIMAGE);
@@ -537,6 +556,9 @@ async function onPageMessage(raw) {
         } else if (mode === 'macos') {
           const day = new Date().toISOString().slice(0, 10);
           helper = updater.spawnMacSwap({ targetApp: bundle, zipFile: dest, pid: process.pid, logFile: path.join(logDir(), 'mac-update-' + day + '.log') });
+        } else if (mode === 'linuxdir') {
+          const day = new Date().toISOString().slice(0, 10);
+          helper = updater.spawnLinuxDirSwap({ targetDir: linuxDir, tarFile: dest, pid: process.pid, args: process.argv.slice(1), logFile: path.join(logDir(), 'linux-update-' + day + '.log') });
         } else if (mode === 'portable') {
           const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
           helper = updater.spawnWindowsSwap({ kind: 'portable', target, newFile: dest, pid: process.pid });

@@ -78,7 +78,7 @@ function req(port, method, p, body, headers) {
   ok(/令牌/.test(JSON.parse(r.text).error));
   r = await req(port, 'GET', '/api/today', null, { Authorization: 'Bearer ' + T });
   eq(r.status, 200); eq(JSON.parse(r.text).date, '2026-12-29');
-  eq(r.headers['x-zxt-api'], '1'); eq(r.headers['x-zxt-version'], '5.96');
+  eq(r.headers['x-zxt-api'], '1'); eq(r.headers['x-zxt-version'], '5.97');
   eq(r.headers['access-control-allow-origin'], '*');
   r = await req(port, 'GET', '/api?t=' + T);
   eq(r.status, 200);
@@ -90,7 +90,7 @@ function req(port, method, p, body, headers) {
   r = await req(port, 'GET', '/api/openapi.json?t=' + T);
   eq(r.status, 200);
   const oa = JSON.parse(r.text);
-  eq(oa.openapi, '3.0.3'); eq(oa.info.version, '5.96');
+  eq(oa.openapi, '3.0.3'); eq(oa.info.version, '5.97');
   ok(oa.paths['/tasks/{id}'].delete, 'openapi 含 DELETE /tasks/{id}');
   ok(oa.paths['/tasks/{id}/complete'].post, 'openapi 含 complete');
   ok(oa.paths['/countdowns'].get && oa.paths['/countdowns'].post, 'openapi 含 countdowns');
@@ -147,7 +147,7 @@ function req(port, method, p, body, headers) {
   eq(r.status, 405);
   r = await req(port, 'POST', base('/mcp'), { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
   eq(r.status, 200); let j = JSON.parse(r.text);
-  eq(j.result.protocolVersion, '2025-03-26'); eq(j.result.serverInfo.version, '5.96'); eq(j.result.serverInfo.name, 'zhixingtai');
+  eq(j.result.protocolVersion, '2025-03-26'); eq(j.result.serverInfo.version, '5.97'); eq(j.result.serverInfo.name, 'zhixingtai');
   ok(j.result.capabilities.tools && j.result.capabilities.resources && j.result.capabilities.prompts, 'capabilities 三项');
   r = await req(port, 'POST', base('/mcp'), { jsonrpc: '2.0', id: 2, method: 'ping' });
   eq(JSON.parse(r.text).result && Object.keys(JSON.parse(r.text).result).length, 0);
@@ -357,7 +357,7 @@ function req(port, method, p, body, headers) {
         try { child.kill(); } catch (_) { }
         try {
           const a = JSON.parse(lines[0]); const b = JSON.parse(lines[1]);
-          ok(a.result && a.result.serverInfo.version === '5.96', 'stdio initialize');
+          ok(a.result && a.result.serverInfo.version === '5.97', 'stdio initialize');
           ok(b.result && b.result.prompts.length === 5, 'stdio prompts/list');
           resolve();
         } catch (e) { reject(e); }
@@ -373,14 +373,16 @@ function req(port, method, p, body, headers) {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'prompts/list' }) + '\n');
   });
 
-  /* macOS ad-hoc 签名配置与 CI 校验（v5.95）；macOS 更新助手真机测试（v5.96） */
+  /* macOS ad-hoc 签名配置与 CI 校验（v5.95）；macOS / Linux 自动更新助手真机测试（v5.96 / v5.97） */
   const rootDir = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   ok(pkg.build && pkg.build.mac && pkg.build.mac.identity === '-', 'macOS 配置 identity "-" 做 ad-hoc 签名（无需 Apple 账号）');
-  ok(pkg.version === '5.96.0', 'package.json 版本同步 5.96.0');
+  ok(pkg.version === '5.97.0', 'package.json 版本同步 5.97.0');
   const ciYml = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'ci.yml'), 'utf8');
   ok(ciYml.includes('codesign --verify --deep --strict') && ciYml.includes('Signature=adhoc'), 'CI 严格校验 macOS x64/arm64 的 ad-hoc 签名');
   ok(ciYml.includes('node tests/mac-swap-live.js'), 'CI 在 macOS 真机实测自动更新替换助手（ditto 解压 / 替换 / 清理 / 坏包失败）');
+  ok(ciYml.includes('node tests/linux-swap-live.js'), 'CI 在 Linux 实测 tar.gz 自动更新替换助手（tar 解压 / 替换 / 清理 / 坏包失败）');
+  ok(ciYml.includes("tar -tzf \"$z\" | grep -qE '^[^/]+/resources/app\\.asar$'"), 'CI 复验 Linux tar.gz 顶层目录结构兼容更新助手');
 
   await new Promise(res => upstream.close(res));
   await srv.close();

@@ -181,7 +181,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.96") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.97") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -380,7 +380,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.96\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.94，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.97\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.94，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);
@@ -501,7 +501,7 @@ class RestLab
         body = Req("POST", "/mcp?t=" + oldToken, "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"}", null, null, out st, out meta);
         Check(st == 401, "旧 MCP 地址同样 401", st.ToString());
         body = Req("POST", "/mcp?t=" + newToken, "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"initialize\"}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"version\":\"5.96\"") >= 0, "新 MCP 地址可用（版本 5.96）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
+        Check(st == 200 && body.IndexOf("\"version\":\"5.97\"") >= 0, "新 MCP 地址可用（版本 5.97）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
         TestUpdater();
         TestUpdaterRollback(srvType.Assembly.GetType("Zhixingtai.Updater"));
     }
@@ -603,10 +603,10 @@ class RestLab
     static void TestUpdater()
     {
         Type upd = srvType.Assembly.GetType("Zhixingtai.Updater");
-        Check(upd != null, "Updater 类型存在（外壳 5.96）", "");
+        Check(upd != null, "Updater 类型存在（外壳 5.97）", "");
         if (upd == null) return;
         string curVer = (string)CallStatic(upd, "CurrentVersionText");
-        Check(curVer == "5.96", "CurrentVersionText 读程序集版本 = 5.96", curVer);
+        Check(curVer == "5.97", "CurrentVersionText 读程序集版本 = 5.97", curVer);
         /* 更新测试夹具用「比当前程序集更高的版本」，以后 bump 版本不用再手改这里 */
         string[] cvp = curVer.Split('.');
         int cMajor = int.Parse(cvp[0]), cMinor = int.Parse(cvp[1]);

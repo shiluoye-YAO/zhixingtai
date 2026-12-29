@@ -2,10 +2,11 @@
  *
  * 支持的自动覆盖升级：
  *   - Linux AppImage：下载并校验 AppImage → 退出后由 /bin/sh 助手替换原文件并重启
+ *   - Linux tar.gz（解压目录）：下载并校验 tar.gz → 退出后由 bash 助手在同目录解压、备份旧目录、原子替换并重启，失败自动回滚
  *   - macOS（ad-hoc 签名 .app，应用目录可写）：下载并校验 zip → 退出后由 bash 助手在应用同目录解压、codesign 校验、备份替换 .app、去隔离并重启，失败自动回滚
  *   - Windows NSIS 安装版：下载并校验 setup.exe → 退出后静默安装（/S --updated --force-run）
  *   - Windows 便携版：下载并校验 portable.exe → 退出后由 PowerShell 助手替换原 exe 并重启
- * 其它形态（Linux tar.gz / 解压目录、macOS 应用目录不可写、开发模式）返回 unsupported 或 autoApply=false，由主进程打开发布页。
+ * 其它形态（macOS 应用目录不可写、开发模式、Linux 其它架构无对应包）返回 unsupported 或 autoApply=false，由主进程打开发布页。
  */
 'use strict';
 
@@ -28,11 +29,11 @@ function cmpVer(a, b) {
 }
 
 /* 当前运行形态：
- *   appimage / macos / nsis / portable 可以自动覆盖升级；unsupported 只能打开发布页 */
+ *   appimage / linuxdir / macos / nsis / portable 可以自动覆盖升级；unsupported 只能打开发布页 */
 function detectUpdateMode(platform, env, isPackaged) {
   const e = env || {};
   if (!isPackaged) return 'unsupported';
-  if (platform === 'linux') return e.APPIMAGE ? 'appimage' : 'unsupported';
+  if (platform === 'linux') return e.APPIMAGE ? 'appimage' : 'linuxdir';
   if (platform === 'darwin') return 'macos';
   if (platform === 'win32') return (e.PORTABLE_EXECUTABLE_FILE || e.PORTABLE_EXECUTABLE_DIR) ? 'portable' : 'nsis';
   return 'unsupported';
@@ -56,6 +57,11 @@ function assetEligible(name, platform, arch, mode) {
   if (platform === 'linux' && mode === 'appimage') {
     if (a === 'x64') return /^zhixingtai-[\d.]+-linux-x86_64\.appimage$/.test(n);
     if (a === 'arm64') return /^zhixingtai-[\d.]+-linux-aarch64\.appimage$/.test(n);
+    return false;
+  }
+  if (platform === 'linux' && mode === 'linuxdir') {
+    if (a === 'x64') return /^zhixingtai-[\d.]+-linux-x64\.tar\.gz$/.test(n);
+    if (a === 'arm64') return /^zhixingtai-[\d.]+-linux-arm64\.tar\.gz$/.test(n);
     return false;
   }
   if (platform === 'darwin' && mode === 'macos') {
@@ -295,6 +301,124 @@ function spawnWindowsSwap(opts) {
   return { script, body, readyFile };
 }
 
+/* ---------- Linux tar.gz 解压版自动更新 ---------- */
+/* 从 Electron 可执行文件路径反推 Linux 解压目录：/home/me/Zhixingtai/zhixingtai → /home/me/Zhixingtai */
+function resolveLinuxDir(exePath) {
+  const raw = String(exePath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!raw) return '';
+  const i = raw.lastIndexOf('/');
+  return i > 0 ? raw.slice(0, i) : '';
+}
+
+/* Linux 解压版助手：等待旧 PID 退出 → 解压 tar.gz 到同目录隐藏工作目录 → 校验关键文件 → 备份旧目录 → 原子替换 → 关继承 fd 后重启。
+ * 任一步失败自动把备份移回并重新打开旧版本；verify/openApp 默认 true，CI 真机测试可关 openApp 验证替换与回滚逻辑。 */
+function buildLinuxDirSwapScript(opts) {
+  const o = opts || {};
+  const target = String(o.targetDir || '');
+  const tar = String(o.tarFile || '');
+  const ready = String(o.readyFile || '');
+  const work = String(o.workDir || '');
+  const log = String(o.logFile || '');
+  const pid = Number(o.pid || 0) || 0;
+  const openApp = o.openApp !== false;
+  const backup = target + '.zxt-old';
+  return [
+    '#!/bin/bash',
+    '# 知行台 Linux 解压版自动更新助手：等待旧进程退出 → tar 解压 → 校验关键文件 → 备份旧目录 → 原子替换 → 重启；失败回滚',
+    'READY=' + shQuote(ready),
+    'TARGET=' + shQuote(target),
+    'TAR=' + shQuote(tar),
+    'WORK=' + shQuote(work),
+    'BACKUP=' + shQuote(backup),
+    'LOG=' + shQuote(log),
+    'WAIT_PID=' + String(pid),
+    'OPEN_APP=' + (openApp ? '1' : '0'),
+    'ARGS=("$@")',
+    'if [ -n "$LOG" ]; then LOGOUT="$LOG"; else LOGOUT="/dev/null"; fi',
+    'log(){ if [ -n "$LOG" ]; then printf \'%s %s\\n\' "$(date \'+%Y-%m-%d %H:%M:%S\')" "$*" >> "$LOG" 2>/dev/null || true; fi; }',
+    'if [ -n "$READY" ]; then : > "$READY" 2>/dev/null || true; fi',
+    'cleanup_self(){ rm -f "$READY" 2>/dev/null || true; rm -f "$0" 2>/dev/null || true; }',
+    'open_target(){',
+    '  if [ "$OPEN_APP" != "1" ]; then return 0; fi',
+    '  if [ ! -x "$TARGET/zhixingtai" ]; then return 0; fi',
+    '  if command -v bash >/dev/null 2>&1; then',
+    '    nohup bash -c \'i=3; while [ "$i" -lt 1024 ]; do eval "exec $i>&-" 2>/dev/null; i=$((i+1)); done; exec "$1" "${@:2}"\' zxt "$TARGET/zhixingtai" "${ARGS[@]}" </dev/null >>"$LOGOUT" 2>&1 &',
+    '  else',
+    '    nohup "$TARGET/zhixingtai" "${ARGS[@]}" </dev/null >>"$LOGOUT" 2>&1 &',
+    '  fi',
+    '}',
+    'fail(){',
+    '  log "FAILED: $1"',
+    '  if [ -d "$BACKUP" ]; then',
+    '    rm -rf "$TARGET" 2>/dev/null || true',
+    '    mv "$BACKUP" "$TARGET" 2>/dev/null || true',
+    '  fi',
+    '  rm -rf "$WORK" 2>/dev/null || true',
+    '  rm -f "$TAR" 2>/dev/null || true',
+    '  cleanup_self',
+    '  if ! kill -0 "$WAIT_PID" 2>/dev/null; then open_target; fi',
+    '  exit 1',
+    '}',
+    'i=0',
+    'while kill -0 "$WAIT_PID" 2>/dev/null && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done',
+    'if kill -0 "$WAIT_PID" 2>/dev/null; then fail "旧进程未退出"; fi',
+    'if [ ! -d "$TARGET" ]; then fail "找不到旧版本目录"; fi',
+    'rm -rf "$WORK" 2>/dev/null || true',
+    'mkdir -p "$WORK" || fail "无法创建解压目录"',
+    'log "extract $TAR -> $WORK"',
+    'tar -xzf "$TAR" -C "$WORK" >>"$LOGOUT" 2>&1 || fail "tar 解压失败"',
+    'NEW="$WORK"',
+    'if [ ! -x "$NEW/zhixingtai" ] || [ ! -f "$NEW/resources/app.asar" ]; then',
+    '  for d in "$WORK"/*; do',
+    '    if [ -d "$d" ] && [ -x "$d/zhixingtai" ] && [ -f "$d/resources/app.asar" ]; then NEW="$d"; break; fi',
+    '  done',
+    'fi',
+    'if [ ! -x "$NEW/zhixingtai" ] || [ ! -f "$NEW/resources/app.asar" ]; then fail "压缩包里缺少 zhixingtai 或 resources/app.asar"; fi',
+    'rm -rf "$BACKUP" 2>/dev/null || true',
+    'mv "$TARGET" "$BACKUP" || fail "无法备份旧版本"',
+    'if ! mv "$NEW" "$TARGET"; then fail "无法替换新版本"; fi',
+    'if [ ! -x "$TARGET/zhixingtai" ] || [ ! -f "$TARGET/resources/app.asar" ]; then fail "替换后缺少关键文件"; fi',
+    'log "updated $TARGET"',
+    'rm -rf "$BACKUP" "$WORK" "$TAR" 2>/dev/null || true',
+    'cleanup_self',
+    'open_target',
+    'exit 0',
+    ''
+  ].join('\n');
+}
+
+function spawnLinuxDirSwap(opts) {
+  const o = opts || {};
+  if (!o.targetDir) throw new Error('缺少 Linux 应用目录路径');
+  if (!o.tarFile) throw new Error('缺少 Linux 更新压缩包路径');
+  const pid = Number(o.pid || 0) || 0;
+  if (!pid) throw new Error('缺少当前进程号');
+  const targetDir = path.resolve(String(o.targetDir));
+  const tarFile = path.resolve(String(o.tarFile));
+  if (targetDir === path.parse(targetDir).root) throw new Error('Linux 应用目录路径无效');
+  try {
+    if (!fs.statSync(targetDir).isDirectory()) throw new Error('不是目录');
+  } catch (_) { throw new Error('Linux 应用目录不存在'); }
+  const dir = o.tmpDir || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+  const script = path.join(dir, 'zxt-linux-swap-' + stamp + '.sh');
+  const readyFile = script + '.ready';
+  const workDir = path.join(path.dirname(targetDir), '.zxt-linux-update-' + stamp);
+  const args = Array.isArray(o.args) ? o.args.map(String) : [];
+  const body = buildLinuxDirSwapScript({
+    targetDir, tarFile, pid, readyFile, workDir,
+    logFile: o.logFile || '',
+    openApp: o.openApp
+  });
+  fs.writeFileSync(script, body, { mode: 0o700 });
+  try { fs.chmodSync(script, 0o700); } catch (_) { }
+  const spawnImpl = o.spawnImpl || spawn;
+  const child = spawnImpl('/bin/bash', [script].concat(args), { detached: true, stdio: 'ignore' });
+  if (child && typeof child.unref === 'function') child.unref();
+  return { script, body, readyFile, workDir, targetDir, tarFile, args };
+}
+
 /* ---------- macOS 自动更新 ---------- */
 /* 从 Electron 可执行文件路径反推 .app 包路径：/Applications/Zhixingtai.app/Contents/MacOS/Zhixingtai → /Applications/Zhixingtai.app */
 function resolveMacAppBundle(exePath) {
@@ -450,6 +574,9 @@ module.exports = {
   spawnAppImageSwap,
   buildWindowsSwapScript,
   spawnWindowsSwap,
+  resolveLinuxDir,
+  buildLinuxDirSwapScript,
+  spawnLinuxDirSwap,
   resolveMacAppBundle,
   isWritableDir,
   buildMacSwapScript,

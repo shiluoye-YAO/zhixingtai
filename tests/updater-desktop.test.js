@@ -30,7 +30,7 @@ async function main() {
 
   /* 2. 运行形态识别 */
   eq(U.detectUpdateMode('linux', { APPIMAGE: '/opt/Zhixingtai.AppImage' }, true), 'appimage', 'Linux AppImage 可自动更新');
-  eq(U.detectUpdateMode('linux', {}, true), 'unsupported', 'Linux 解压/tar 形态不支持自动覆盖');
+  eq(U.detectUpdateMode('linux', {}, true), 'linuxdir', 'Linux 解压/tar 形态走 linuxdir 自动更新');
   eq(U.detectUpdateMode('linux', { APPIMAGE: '/opt/a.AppImage' }, false), 'unsupported', '开发模式不自动更新');
   eq(U.detectUpdateMode('win32', {}, true), 'nsis', 'Windows 安装版');
   eq(U.detectUpdateMode('win32', { PORTABLE_EXECUTABLE_DIR: 'C:\\x' }, true), 'portable', 'Windows 便携版（目录环境变量）');
@@ -58,7 +58,8 @@ async function main() {
   eq((pick('win32', 'x64', 'portable', '5.94') || {}).name, 'Zhixingtai-5.94.0-win-x64-portable.exe', 'Windows 便携版选 portable');
   eq((pick('linux', 'x64', 'appimage', '5.94') || {}).name, 'Zhixingtai-5.94.0-linux-x86_64.AppImage', 'Linux x64 选 AppImage');
   eq((pick('linux', 'arm64', 'appimage', '5.94') || {}).name, 'Zhixingtai-5.94.0-linux-aarch64.AppImage', 'Linux arm64 选 aarch64 AppImage');
-  eq(pick('linux', 'x64', 'unsupported', '5.94'), null, 'Linux 非 AppImage 不选任何包');
+  eq((pick('linux', 'x64', 'linuxdir', '5.94') || {}).name, 'Zhixingtai-5.94.0-linux-x64.tar.gz', 'Linux x64 解压版选 tar.gz');
+  eq(pick('linux', 'x64', 'unsupported', '5.94'), null, 'Linux 非 AppImage/linuxdir 不选任何包');
   eq((pick('darwin', 'arm64', 'macos', '5.94') || {}).name, 'Zhixingtai-5.94.0-mac-arm64.zip', 'macOS arm64 选 zip 不选 dmg');
   eq((pick('darwin', 'x64', 'macos', '5.94') || {}).name, 'Zhixingtai-5.94.0-mac-x64.zip', 'macOS x64 选 zip');
   eq(pick('darwin', 'arm64', 'unsupported', '5.94'), null, 'macOS 非 macos 模式不选包');
