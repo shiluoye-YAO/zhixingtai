@@ -17,7 +17,7 @@ const updater = require('./updater');
 
 const APP_NAME = 'Zhixingtai';
 const DISPLAY_NAME = '知行台';
-const VERSION = '5.94';
+const VERSION = '5.95';
 const REPO_OWNER = 'shiluoye-YAO';
 const REPO_NAME = 'zhixingtai';
 const APP_ROOT = path.resolve(__dirname, '..', 'app');

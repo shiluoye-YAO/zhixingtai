@@ -84,8 +84,18 @@ jobs:
           node-version: 22
       - name: 安装 Electron 打包依赖
         run: npm ci --no-audit --no-fund
-      - name: 打包 macOS（Intel x64 + Apple Silicon arm64，未签名）
+      - name: 打包 macOS（Intel x64 + Apple Silicon arm64，ad-hoc 签名）
         run: npm run dist:mac -- --x64 --arm64
+      - name: 验证 macOS ad-hoc 签名（x64 + arm64）
+        run: |
+          set -euo pipefail
+          for app in "dist/desktop/mac/Zhixingtai.app" "dist/desktop/mac-arm64/Zhixingtai.app"; do
+            echo "== $app =="
+            test -d "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=4 "$app" 2>&1 | tee /tmp/zxt-codesign.txt
+            grep -q "Signature=adhoc" /tmp/zxt-codesign.txt
+          done
       - name: 上传工作流产物
         uses: actions/upload-artifact@v4
         with:
