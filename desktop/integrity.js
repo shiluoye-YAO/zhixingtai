@@ -39,8 +39,19 @@ function listAppFiles(appDir) {
   return out;
 }
 
+/** 统一换行为 LF（CRLF → LF），避免 Windows / Linux 检出差异导致同一份源码摘要不同 */
+function normalizeLineEndings(buf) {
+  const out = Buffer.allocUnsafe(buf.length);
+  let j = 0;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 0x0d && i + 1 < buf.length && buf[i + 1] === 0x0a) continue;
+    out[j++] = buf[i];
+  }
+  return out.subarray(0, j);
+}
+
 function hashFile(full) {
-  return sha256(fs.readFileSync(full));
+  return sha256(normalizeLineEndings(fs.readFileSync(full)));
 }
 
 /** 生成清单：root = sha256(按序拼接 "相对路径\0文件sha256\n")；files 为每文件摘要，便于定位被改文件 */
@@ -80,4 +91,4 @@ function verifyAppDir(appDir, manifest) {
   return { ok: false, reason: '应用文件与发行清单不一致（' + (parts.join('、') || '摘要不符') + '）', root: cur.root, changed, missing, added };
 }
 
-module.exports = { ALGORITHM, VERSION, IGNORED, isIgnored, listAppFiles, buildManifest, verifyAppDir };
+module.exports = { ALGORITHM, VERSION, IGNORED, isIgnored, normalizeLineEndings, listAppFiles, buildManifest, verifyAppDir };

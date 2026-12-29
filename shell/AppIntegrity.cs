@@ -37,7 +37,7 @@ internal static class AppIntegrity
 			foreach (string rel in rels)
 			{
 				string full = Path.Combine(appDir, rel.Replace('/', Path.DirectorySeparatorChar));
-				byte[] data = File.ReadAllBytes(full);
+				byte[] data = NormalizeLineEndings(File.ReadAllBytes(full));
 				sb.Append(rel).Append('\0').Append(Hex(Sha256(data))).Append('\n');
 			}
 			string root = Hex(Sha256(Encoding.UTF8.GetBytes(sb.ToString())));
@@ -67,6 +67,20 @@ internal static class AppIntegrity
 		{
 			string name = Path.GetFileName(sub);
 			Collect(sub, string.IsNullOrEmpty(relDir) ? name : relDir + "/" + name, rels);
+		}
+	}
+
+	/* 统一换行：CRLF 视为 LF（与 desktop/integrity.js 一致，避免 Windows / Linux 检出差异导致摘要不同） */
+	private static byte[] NormalizeLineEndings(byte[] data)
+	{
+		using (MemoryStream ms = new MemoryStream(data.Length))
+		{
+			for (int i = 0; i < data.Length; i++)
+			{
+				if (data[i] == 0x0D && i + 1 < data.Length && data[i + 1] == 0x0A) continue;
+				ms.WriteByte(data[i]);
+			}
+			return ms.ToArray();
 		}
 	}
 
