@@ -82,7 +82,9 @@ jobs:
 
   desktop-macos:
     name: 桌面版打包（macOS x64 + arm64，dmg / zip）
-    runs-on: macos-latest
+    # macOS arm64 托管 runner 在 2026-12 容量紧张（排队 15 分钟会被取消）；
+    # Intel runner 同一作业可交叉打出 x64 + arm64 两套包，签名与 ditto 校验不受宿主架构影响。
+    runs-on: macos-26-intel
     permissions:
       contents: write
     env:
