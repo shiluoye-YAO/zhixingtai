@@ -8,9 +8,10 @@
  *   - /mcp（JSON-RPC：tools/list、tools/call、resources/*、prompts/*）、/mcp/audit、/mcp/config
  *   - 写接口令牌桶限流（40/s，突发 120）、只读模式、审计日志、本地令牌文件
  *
- * 和 Windows C# 外壳的 LocalServer.cs 保持同协议；Windows 独有、依赖系统组件的能力
- * （系统 OCR、旧版 Office COM、TIFF/GDI+、7-Zip、手机传文件）不在这里假装实现：
- * 对应接口返回明确 JSON 错误，页面会走降级路径或提示用户。
+ * 和 Windows C# 外壳的 LocalServer.cs 保持同协议；OCR / TIFF / 旧版 Office / 解压
+ * 在跨平台版里调用系统命令行工具（tesseract / ImageMagick / Python Pillow / sips /
+ * textutil / LibreOffice / 7-Zip / tar / unzip），没装工具时返回明确 JSON 提示，
+ * 页面会走降级路径或把安装建议直接显示出来。
  */
 'use strict';
 
@@ -19,9 +20,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const net = require('net');
-const { URL } = require('url');
+const os = require('os');
+const { spawnSync } = require('child_process');
+const { URL, pathToFileURL } = require('url');
 
-const API_VERSION = '5.92';
+const API_VERSION = '5.93';
 const MAX_API_BODY = 4194304;
 const MAX_PLUGIN_BODY = 524288;
 const WRITE_BURST = 120;
@@ -627,6 +630,309 @@ function createZxtServer(options) {
     return json(res, 200, { items });
   };
 
+  /* ---------- 跨平台本机文件工具（OCR / TIFF / 旧版 Office / 压缩包） ----------
+   * Windows 外壳用系统 OCR / GDI+ / Office COM / 7-Zip；跨平台版改为调用系统里
+   * 现成的命令行工具（tesseract / ImageMagick / Python Pillow / sips / textutil /
+   * LibreOffice / 7-Zip / tar / unzip），没有装就返回 200 + 明确安装提示，页面会
+   * 走降级路径（视觉模型）或把提示直接显示出来。全部参数数组调用，不拼 shell。 */
+  const TOOL_ENV = {
+    tesseract: 'ZXT_TESSERACT', soffice: 'ZXT_SOFFICE', libreoffice: 'ZXT_LIBREOFFICE', magick: 'ZXT_MAGICK',
+    convert: 'ZXT_CONVERT', sips: 'ZXT_SIPS', textutil: 'ZXT_TEXTUTIL', python3: 'ZXT_PYTHON3', python: 'ZXT_PYTHON',
+    '7z': 'ZXT_7Z', '7zz': 'ZXT_7ZZ', '7za': 'ZXT_7ZA', tar: 'ZXT_TAR', unzip: 'ZXT_UNZIP', pdftotext: 'ZXT_PDFTOTEXT'
+  };
+  const FILE_BODY_MAX = { '/ocr': 32 * 1024 * 1024, '/image': 84 * 1024 * 1024, '/office': 92 * 1024 * 1024, '/extract': 130 * 1024 * 1024 };
+  const ARCHIVE_EXT_RE = /^\.(txt|md|markdown|csv|tsv|json|html?|xml|ya?ml|log|srt|vtt|ics|eml|mhtml?|mht|epub|ofd|xmind|rtf|docx?|docm|xlsx?|xlsb|xlsm|pptx?|pptm|odt|ods|odp|ott|ots|otp|pdf|pages|numbers|key|png|jpe?g|jfif|webp|avif|svg|bmp|gif|heic|heif|tif|tiff|mp4|mov|m4v|webm|avi|mkv|mp3|wav|m4a|m4b|aac|flac|ogg|opus|wma|wps|et|dps)$/i;
+
+  function findInPath(name) {
+    const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+    const names = [name];
+    if (process.platform === 'win32' && !path.extname(name)) {
+      for (const e of String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')) if (e) names.push(name + e.toLowerCase());
+    }
+    for (const d of dirs) {
+      for (const n of names) {
+        const p = path.join(d, n);
+        try { if (fs.existsSync(p) && fs.statSync(p).isFile()) return p; } catch (_) { }
+      }
+    }
+    return null;
+  }
+  function makeTool(p) {
+    const s = String(p || '');
+    /* 测试或特殊部署可直接指向 .js 脚本：用当前 Node 执行，省得给每个工具造一个可执行壳 */
+    if (/\.js$/i.test(s)) return { cmd: process.execPath, prefix: [s], label: path.basename(s) };
+    return { cmd: s, prefix: [], label: path.basename(s) };
+  }
+  function resolveTool(names, primaryEnv) {
+    if (process.env.ZXT_FILE_TOOL_DISABLE === '1') return null;
+    const pick = (envName) => {
+      if (envName && process.env[envName] !== undefined) {
+        const p = String(process.env[envName] || '').trim();
+        return p && fs.existsSync(p) ? makeTool(p) : null;
+      }
+      return undefined;
+    };
+    if (primaryEnv) { const hit = pick(primaryEnv); if (hit !== undefined) return hit; }
+    for (const n of names) {
+      const ek = TOOL_ENV[n];
+      if (ek) { const hit = pick(ek); if (hit !== undefined) return hit; }
+      const p = findInPath(n);
+      if (p) return makeTool(p);
+    }
+    return null;
+  }
+  function briefErr(s) {
+    return String(s || '').trim().split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(-2).join(' ').slice(0, 260);
+  }
+  function runTool(tool, args, opts) {
+    const o = opts || {};
+    try {
+      const r = spawnSync(tool.cmd, tool.prefix.concat(args), {
+        timeout: o.timeout || 30000, maxBuffer: o.maxBuffer || 32 * 1024 * 1024,
+        encoding: 'utf8', windowsHide: true, cwd: o.cwd
+      });
+      if (r.error) return { ok: false, out: '', err: String(r.error.message || r.error), code: -1 };
+      return {
+        ok: r.status === 0, status: r.status,
+        out: typeof r.stdout === 'string' ? r.stdout : '',
+        err: typeof r.stderr === 'string' ? r.stderr : ''
+      };
+    } catch (e) { return { ok: false, out: '', err: String(e && e.message || e), code: -1 }; }
+  }
+  function makeTempDir(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
+  function rmTempDir(dir) { try { if (dir) fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { } }
+  function parseJsonBody(raw) { try { const j = JSON.parse(raw.toString('utf8')); return (j && typeof j === 'object') ? j : null; } catch (_) { return null; } }
+  function parseImageDataUrl(text) {
+    const s = String(text || '');
+    const i = s.toLowerCase().indexOf('base64,');
+    if (i < 0) return null;
+    const head = s.slice(0, i).toLowerCase();
+    if (!/^data:image\//.test(head)) return null;
+    let ext = 'png';
+    if (head.includes('jpeg') || head.includes('jpg')) ext = 'jpg';
+    else if (head.includes('webp')) ext = 'webp';
+    else if (head.includes('gif')) ext = 'gif';
+    else if (head.includes('bmp')) ext = 'bmp';
+    const buf = Buffer.from(s.slice(i + 7), 'base64');
+    if (!buf.length) return null;
+    return { ext, buf };
+  }
+  /* 兼容旧行为：页面对 /image、/office、/extract 的非 2xx 只提示“服务没响应”，
+     所以缺工具时用 200 + ok:false 把具体安装提示带回去。 */
+  function fileErr(res, status, error) { return json(res, status, { ok: false, error }); }
+
+  function handleOcrTool(res, method, raw) {
+    if (method !== 'POST') return fileErr(res, 405, 'POST only');
+    if (!raw || !raw.length) return fileErr(res, 400, 'empty body');
+    if (raw.length > 33554432) return fileErr(res, 413, 'image too large');
+    const img = parseImageDataUrl(raw.toString('utf8'));
+    if (!img) return fileErr(res, 400, 'need data url');
+    if (img.buf.length > 24 * 1024 * 1024) return fileErr(res, 413, 'image too large');
+    const tool = resolveTool(['tesseract'], 'ZXT_TESSERACT');
+    if (!tool) return fileErr(res, 200, '本机没有找到 tesseract，已改走视觉模型识别；想用本机 OCR：Linux 安装 tesseract-ocr 和 tesseract-ocr-chi-sim，macOS 执行 brew install tesseract tesseract-lang');
+    const dir = makeTempDir('zxtocr_');
+    try {
+      const input = path.join(dir, 'input.' + img.ext);
+      fs.writeFileSync(input, img.buf);
+      let r = runTool(tool, [input, 'stdout', '-l', 'chi_sim+eng'], { timeout: 60000 });
+      if (!r.ok && /chi_sim|traineddata|Failed loading language|Error opening data file/i.test(r.err || '')) {
+        r = runTool(tool, [input, 'stdout', '-l', 'eng'], { timeout: 60000 });
+      }
+      if (!r.ok) return fileErr(res, 200, 'OCR 识别失败：' + (briefErr(r.err) || ('退出码 ' + r.status)));
+      return json(res, 200, { ok: true, text: String(r.out || '').trim() });
+    } finally { rmTempDir(dir); }
+  }
+
+  function collectPagePngs(outDir) {
+    let files = [];
+    try { files = fs.readdirSync(outDir).filter(f => /^page-\d+\.png$/i.test(f)); } catch (_) { }
+    const num = (f) => parseInt((f.match(/\d+/) || ['0'])[0], 10) || 0;
+    files.sort((a, b) => num(a) - num(b));
+    const pages = [];
+    for (const f of files.slice(0, 8)) {
+      try { pages.push('data:image/png;base64,' + fs.readFileSync(path.join(outDir, f)).toString('base64')); } catch (_) { }
+    }
+    return pages;
+  }
+  const PIL_SCRIPT = [
+    'import sys',
+    'from PIL import Image, ImageSequence',
+    'im = Image.open(sys.argv[1])',
+    'out = sys.argv[2]',
+    'n = 0',
+    'for i, fr in enumerate(ImageSequence.Iterator(im)):',
+    '    if i >= 8: break',
+    '    f = fr.convert("RGB")',
+    '    w, h = f.size',
+    '    if w > 1600:',
+    '        h = max(1, round(h * 1600 / w)); w = 1600',
+    '        f = f.resize((w, h))',
+    '    f.save(out + "/page-%d.png" % i, "PNG")',
+    '    n += 1',
+    'if n == 0: sys.exit(1)'
+  ].join('\n');
+
+  function handleImageTool(res, method, raw) {
+    if (method !== 'POST') return fileErr(res, 405, 'POST only');
+    if (!raw || !raw.length) return fileErr(res, 400, 'empty body');
+    const j = parseJsonBody(raw);
+    if (!j || !j.data) return fileErr(res, 400, 'need data');
+    const buf = Buffer.from(String(j.data), 'base64');
+    if (!buf.length) return fileErr(res, 400, 'need data');
+    if (buf.length > 64 * 1024 * 1024) return fileErr(res, 413, 'image too large');
+    const chain = [];
+    const magickNames = process.platform === 'win32' ? ['magick'] : ['magick', 'convert'];
+    const magick = resolveTool(magickNames, 'ZXT_MAGICK'); if (magick) chain.push({ kind: 'magick', tool: magick });
+    const py = resolveTool(['python3', 'python'], 'ZXT_PYTHON'); if (py) chain.push({ kind: 'python', tool: py });
+    if (process.platform === 'darwin') { const sips = resolveTool(['sips'], 'ZXT_SIPS'); if (sips) chain.push({ kind: 'sips', tool: sips }); }
+    if (!chain.length) return fileErr(res, 200, '本机没有找到 TIFF 转图工具；Linux 安装 ImageMagick 或 python3-pil，macOS 可用系统自带 sips，也可以先把扫描件另存为 JPG/PNG 再丢');
+    const dir = makeTempDir('zxtimg_');
+    const errs = [];
+    try {
+      const input = path.join(dir, 'input.tif');
+      fs.writeFileSync(input, buf);
+      for (const it of chain) {
+        const outDir = path.join(dir, 'out-' + it.kind);
+        try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) { }
+        try { rmTempDir(outDir); fs.mkdirSync(outDir, { recursive: true }); } catch (_) { }
+        let r;
+        if (it.kind === 'magick') r = runTool(it.tool, [input, '-resize', '1600x>', path.join(outDir, 'page-%d.png')], { timeout: 45000 });
+        else if (it.kind === 'python') r = runTool(it.tool, ['-c', PIL_SCRIPT, input, outDir], { timeout: 45000 });
+        else r = runTool(it.tool, ['-s', 'format', 'png', input, '--out', path.join(outDir, 'page-0.png')], { timeout: 45000 });
+        if (!r.ok) { errs.push(it.kind + '：' + (briefErr(r.err) || ('退出码 ' + r.status))); continue; }
+        const pages = collectPagePngs(outDir);
+        if (pages.length) return json(res, 200, { ok: true, pages });
+        errs.push(it.kind + '：没有生成可读页面');
+      }
+      return fileErr(res, 200, 'TIFF 转图失败：' + (briefErr(errs.join('；')) || '这个文件里没有可读的页面'));
+    } finally { rmTempDir(dir); }
+  }
+
+  function handleOfficeTool(res, method, raw) {
+    if (method !== 'POST') return fileErr(res, 405, 'POST only');
+    if (!raw || !raw.length) return fileErr(res, 400, 'empty body');
+    const j = parseJsonBody(raw);
+    if (!j || !j.data) return fileErr(res, 400, 'need data');
+    let ext = String(j.ext || path.extname(String(j.name || '')) || '').toLowerCase().replace(/^\./, '');
+    if (!/^[a-z0-9]{1,8}$/.test(ext)) ext = 'doc';
+    const buf = Buffer.from(String(j.data), 'base64');
+    if (!buf.length) return fileErr(res, 400, 'need data');
+    if (buf.length > 64 * 1024 * 1024) return fileErr(res, 413, 'file too large');
+    const textutil = process.platform === 'darwin' ? resolveTool(['textutil'], 'ZXT_TEXTUTIL') : null;
+    const soffice = resolveTool(['soffice', 'libreoffice'], 'ZXT_SOFFICE');
+    if (!textutil && !soffice) return fileErr(res, 200, '本机没有找到 LibreOffice（soffice），旧版 Office/WPS 读不了；Linux 安装 libreoffice，macOS 安装 LibreOffice，或把文件另存为 docx/xlsx/PDF 再导入');
+    const dir = makeTempDir('zxtoff_');
+    const errs = [];
+    try {
+      const input = path.join(dir, 'input.' + ext);
+      fs.writeFileSync(input, buf);
+      if (textutil && /^(doc|docx|rtf|odt|wps)$/.test(ext)) {
+        const r = runTool(textutil, ['-convert', 'txt', '-stdout', input], { timeout: 45000 });
+        if (r.ok && String(r.out || '').trim()) return json(res, 200, { ok: true, text: String(r.out).trim() });
+        if (!r.ok) errs.push('textutil：' + (briefErr(r.err) || ('退出码 ' + r.status)));
+      }
+      if (soffice) {
+        const outDir = path.join(dir, 'out'); fs.mkdirSync(outDir, { recursive: true });
+        const profile = path.join(dir, 'profile');
+        const docs = /^(doc|docx|docm|rtf|odt|wps)$/.test(ext);
+        const sheets = /^(xls|xlsx|xlsb|xlsm|et|ods|csv)$/.test(ext);
+        const slides = /^(ppt|pptx|pptm|dps|odp)$/.test(ext);
+        const filter = docs ? 'txt:Text' : (sheets ? 'csv' : (slides ? 'pdf' : 'txt:Text'));
+        const r = runTool(soffice, ['-env:UserInstallation=' + pathToFileURL(profile).href, '--headless', '--norestore', '--convert-to', filter, '--outdir', outDir, input], { timeout: 90000 });
+        if (!r.ok) errs.push('LibreOffice：' + (briefErr(r.err || r.out) || ('退出码 ' + r.status)));
+        let outFiles = []; try { outFiles = fs.readdirSync(outDir); } catch (_) { }
+        const wantExt = docs ? '.txt' : (sheets ? '.csv' : (slides ? '.pdf' : '.txt'));
+        const outName = outFiles.find(f => f.toLowerCase().endsWith(wantExt)) || '';
+        if (outName) {
+          const outPath = path.join(outDir, outName);
+          if (slides) {
+            const pdftotext = resolveTool(['pdftotext'], 'ZXT_PDFTOTEXT');
+            if (!pdftotext) errs.push('演示文稿已转成 PDF，但本机没有 pdftotext；Linux 安装 poppler-utils，macOS 执行 brew install poppler');
+            else {
+              const p = runTool(pdftotext, ['-layout', outPath, '-'], { timeout: 45000 });
+              if (p.ok) return json(res, 200, { ok: true, text: String(p.out || '').trim() });
+              errs.push('pdftotext：' + (briefErr(p.err) || ('退出码 ' + p.status)));
+            }
+          } else {
+            return json(res, 200, { ok: true, text: fs.readFileSync(outPath, 'utf8').trim() });
+          }
+        } else if (r.ok) errs.push('LibreOffice 没有产出可读文本');
+      }
+      return fileErr(res, 200, '旧版 Office 读取失败：' + (briefErr(errs.join('；')) || '格式不受支持') + '。可以先另存为 docx/xlsx/PDF 再导入');
+    } finally { rmTempDir(dir); }
+  }
+
+  function walkExtractFiles(dir, base, out) {
+    let items = [];
+    try { items = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch (_) { return; }
+    for (const it of items) {
+      if (out.length >= 60) return;
+      const full = path.join(dir, it.name);
+      const rel = base ? base + '/' + it.name : it.name;
+      if (it.isDirectory()) walkExtractFiles(full, rel, out);
+      else if (it.isFile() && !/(^|\/)__MACOSX(\/|$)/.test(rel) && !/^\._/.test(it.name)) out.push({ full, rel });
+    }
+  }
+  function collectExtractFiles(outDir) {
+    const all = []; walkExtractFiles(outDir, '', all);
+    const files = []; let total = 0;
+    for (const it of all) {
+      if (files.length >= 24) break;
+      if (!ARCHIVE_EXT_RE.test(path.extname(it.rel).toLowerCase())) continue;
+      let size = 0; try { size = fs.statSync(it.full).size; } catch (_) { continue; }
+      if (size <= 0 || size > 64 * 1024 * 1024) continue;
+      if (total + size > 96 * 1024 * 1024) break;
+      try {
+        files.push({ name: it.rel, data: fs.readFileSync(it.full).toString('base64') });
+        total += size;
+      } catch (_) { }
+    }
+    return files;
+  }
+
+  function handleExtractTool(res, method, raw) {
+    if (method !== 'POST') return fileErr(res, 405, 'POST only');
+    if (!raw || !raw.length) return fileErr(res, 400, 'empty body');
+    const j = parseJsonBody(raw);
+    if (!j || !j.data) return fileErr(res, 400, 'need data');
+    const buf = Buffer.from(String(j.data), 'base64');
+    if (!buf.length) return fileErr(res, 400, 'need data');
+    if (buf.length > 96 * 1024 * 1024) return fileErr(res, 413, 'archive too large');
+    const name = String(j.name || '').toLowerCase();
+    let ext = path.extname(name) || '.bin';
+    if (name.endsWith('.tar.gz')) ext = '.tar.gz';
+    else if (name.endsWith('.tar.bz2')) ext = '.tar.bz2';
+    else if (name.endsWith('.tar.xz')) ext = '.tar.xz';
+    const isTar = /^\.(tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz)$/.test(ext);
+    const seven = resolveTool(['7z', '7zz', '7za'], 'ZXT_7Z');
+    const tar = resolveTool(['tar'], 'ZXT_TAR');
+    const unzip = resolveTool(['unzip'], 'ZXT_UNZIP');
+    if (!seven && !tar && !unzip) return fileErr(res, 200, '这台电脑没找到 7-Zip、tar 或 unzip，先把压缩包解成 zip 再丢（Linux 安装 p7zip-full 或 unzip，macOS 用系统自带 tar/unzip）');
+    const dir = makeTempDir('zxtarc_');
+    const outDir = path.join(dir, 'out');
+    try {
+      const input = path.join(dir, 'input' + ext);
+      fs.writeFileSync(input, buf);
+      const chain = [];
+      const add7 = () => { if (seven) chain.push({ kind: '7z', tool: seven, args: ['x', '-y', '-bd', '-bso0', '-bsp0', '-p', '-o' + outDir, input] }); };
+      const addTar = () => { if (tar) chain.push({ kind: 'tar', tool: tar, args: ['-xf', input, '-C', outDir] }); };
+      const addUnzip = () => { if (unzip) chain.push({ kind: 'unzip', tool: unzip, args: ['-o', input, '-d', outDir] }); };
+      if (isTar) { addTar(); add7(); }
+      else { add7(); addUnzip(); addTar(); }
+      if (!chain.length) return fileErr(res, 200, '这台电脑没找到能解这种压缩包的工具，先解成 zip 或 tar 再丢');
+      const errs = [];
+      for (const it of chain) {
+        rmTempDir(outDir); fs.mkdirSync(outDir, { recursive: true });
+        const r = runTool(it.tool, it.args, { timeout: 60000 });
+        if (!r.ok) { errs.push(it.kind + '：' + (briefErr(r.err || r.out) || ('退出码 ' + r.status))); continue; }
+        const files = collectExtractFiles(outDir);
+        if (files.length) return json(res, 200, { ok: true, files });
+        errs.push(it.kind + '：压缩包里没有能读的文件');
+      }
+      return fileErr(res, 200, '解压失败：' + (briefErr(errs.join('；')) || '压缩包里没有能读的文件'));
+    } finally { rmTempDir(dir); }
+  }
+
   /* ---------- 路由 ---------- */
   const handle = async (req, res) => {
     try {
@@ -639,15 +945,17 @@ function createZxtServer(options) {
 
       const capPath = pathname;
       const needMax = (capPath === '/api' || capPath.startsWith('/api/') || capPath === '/mcp') ? MAX_API_BODY : (capPath === '/__plugin/call' ? MAX_PLUGIN_BODY : 0);
+      const fileMax = FILE_BODY_MAX[capPath] || 0;
       if (needMax && Number(headers['content-length'] || 0) > needMax) {
         const msg = capPath === '/mcp' ? { jsonrpc: '2.0', id: null, error: { code: -32600, message: '请求体太大（上限 4 MB）' } } : (capPath === '/__plugin/call' ? { ok: false, error: '插件桥请求体太大（上限 512 KB）' } : { ok: false, error: '请求体太大（上限 4 MB）' });
         return json(res, 413, msg);
       }
-      /* 读请求体（普通接口按 8 MB 上限兜底；流式代理不提前整块读，后面直接流给上游） */
+      if (fileMax && Number(headers['content-length'] || 0) > fileMax) return json(res, 413, { ok: false, error: '文件太大' });
+      /* 读请求体（普通接口按 32 MB 上限兜底；文件接口按各自的实际上限；流式代理不提前整块读，后面直接流给上游） */
       let raw = Buffer.alloc(0);
       const isProxyPath = pathname === '/proxy' || (/^\/[^/]+\.[^/]+/.test(pathname) && !ASSET_EXT.has(path.extname(pathname).toLowerCase()));
       if (!isProxyPath && !(pathname === '/api' || pathname.startsWith('/api/') || pathname === '/mcp' || pathname === '/__plugin/call') && method !== 'GET' && method !== 'HEAD') {
-        try { raw = await readBody(req, 32 * 1024 * 1024); } catch (e) { if (e.tooLarge) return json(res, 413, { ok: false, error: '请求体太大' }); return; }
+        try { raw = await readBody(req, fileMax || 32 * 1024 * 1024); } catch (e) { if (e.tooLarge) return json(res, 413, { ok: false, error: fileMax ? '文件太大' : '请求体太大' }); return; }
       } else if (pathname === '/api' || pathname.startsWith('/api/') || pathname === '/mcp' || pathname === '/__plugin/call') {
         try { raw = await readBody(req, needMax); } catch (e) { if (e.tooLarge) return json(res, 413, { ok: false, error: '请求体太大' }); return; }
       }
@@ -659,10 +967,10 @@ function createZxtServer(options) {
       if (pathname === '/mcp') return mcp(req, res, query, raw);
       if (method === 'OPTIONS') return send(res, 204, 'text/plain', '');
       if (pathname === '/api' || pathname.startsWith('/api/')) return restApi(req, res, method, pathname, query, headers, raw);
-      if (pathname === '/ocr' || pathname === '/image' || pathname === '/office' || pathname === '/extract') {
-        const names = { '/ocr': '本机 OCR（Windows 系统识别）', '/image': 'TIFF 转图（Windows GDI+）', '/office': '旧版 Office 读取（Windows Office/WPS COM）', '/extract': '非 zip 压缩包解压（Windows 7-Zip）' };
-        return json(res, 501, { ok: false, error: names[pathname] + ' 仅 Windows 桌面版提供；当前跨平台版会把文件交给视觉模型或提示先转换格式' });
-      }
+      if (pathname === '/ocr') return handleOcrTool(res, method, raw);
+      if (pathname === '/image') return handleImageTool(res, method, raw);
+      if (pathname === '/office') return handleOfficeTool(res, method, raw);
+      if (pathname === '/extract') return handleExtractTool(res, method, raw);
       if (pathname === '/fetch') {
         let target = qval(query, 'url'); if (!target) { const m = /[?&]url=([^&]+)/.exec(query); if (m) { try { target = decodeURIComponent(m[1]); } catch (_) { } } }
         return fetchPage(res, target);

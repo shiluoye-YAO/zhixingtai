@@ -181,7 +181,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.92") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.93") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -380,7 +380,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.92\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.93\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.93，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);
@@ -501,7 +501,7 @@ class RestLab
         body = Req("POST", "/mcp?t=" + oldToken, "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"}", null, null, out st, out meta);
         Check(st == 401, "旧 MCP 地址同样 401", st.ToString());
         body = Req("POST", "/mcp?t=" + newToken, "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"initialize\"}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"version\":\"5.92\"") >= 0, "新 MCP 地址可用（版本 5.92）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
+        Check(st == 200 && body.IndexOf("\"version\":\"5.93\"") >= 0, "新 MCP 地址可用（版本 5.93）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
         TestUpdater();
         TestUpdaterRollback(srvType.Assembly.GetType("Zhixingtai.Updater"));
     }
@@ -603,10 +603,10 @@ class RestLab
     static void TestUpdater()
     {
         Type upd = srvType.Assembly.GetType("Zhixingtai.Updater");
-        Check(upd != null, "Updater 类型存在（外壳 5.92）", "");
+        Check(upd != null, "Updater 类型存在（外壳 5.93）", "");
         if (upd == null) return;
         string curVer = (string)CallStatic(upd, "CurrentVersionText");
-        Check(curVer == "5.92", "CurrentVersionText 读程序集版本 = 5.92", curVer);
+        Check(curVer == "5.93", "CurrentVersionText 读程序集版本 = 5.93", curVer);
         /* 更新测试夹具用「比当前程序集更高的版本」，以后 bump 版本不用再手改这里 */
         string[] cvp = curVer.Split('.');
         int cMajor = int.Parse(cvp[0]), cMinor = int.Parse(cvp[1]);
@@ -653,6 +653,18 @@ class RestLab
             stub.PutJson("/slip/releases/latest", "{\"tag_name\":\"v" + vSlip + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vSlip + "-win-x64.zip\",\"url\":\"" + b + "/slip/assets/1\",\"browser_download_url\":\"" + b + "/slip/asset.zip\",\"size\":" + slipZip.Length + "}]}");
             stub.PutJson("/noexe/releases/latest", "{\"tag_name\":\"v" + vNoExe + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vNoExe + "-win-x64.zip\",\"url\":\"" + b + "/noexe/assets/1\",\"browser_download_url\":\"" + b + "/noexe/asset.zip\",\"size\":" + noExeZip.Length + "}]}");
             stub.PutJson("/corrupt/releases/latest", "{\"tag_name\":\"v" + vCorrupt + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vCorrupt + "-win-x64.zip\",\"url\":\"" + b + "/corrupt/assets/1\",\"browser_download_url\":\"" + b + "/corrupt/asset.zip\",\"size\":999}]}");
+            /* v5.93：同一 Release 同时有 mac / linux zip 时，Windows 一键升级必须挑 Windows 包；只有 mac 包时宁可不给资产也不能给错 */
+            stub.PutJson("/multi/releases/latest", "{\"tag_name\":\"v" + vGood + "\",\"body\":\"\",\"assets\":[{\"name\":\"Zhixingtai-" + vGood + ".0-mac-arm64.zip\",\"url\":\"" + b + "/good/assets/3\",\"browser_download_url\":\"" + b + "/good/mac.zip\",\"size\":888},{\"name\":\"Zhixingtai-" + vGood + ".0-linux-x64.tar.gz\",\"url\":\"" + b + "/good/assets/4\",\"browser_download_url\":\"" + b + "/good/linux.tgz\",\"size\":777},{\"name\":\"Zhixingtai-" + vGood + ".0-mac-x64.zip\",\"url\":\"" + b + "/good/assets/5\",\"browser_download_url\":\"" + b + "/good/mac2.zip\",\"size\":666},{\"name\":\"zhixingtai-" + vGood + "-win-x64.zip\",\"url\":\"" + b + "/good/assets/2\",\"browser_download_url\":\"" + b + "/good/asset.zip\",\"size\":" + goodZip.Length + "}]}");
+            stub.PutJson("/maconly/releases/latest", "{\"tag_name\":\"v" + vGood + "\",\"body\":\"\",\"assets\":[{\"name\":\"Zhixingtai-" + vGood + ".0-mac-x64.zip\",\"url\":\"" + b + "/good/assets/5\",\"browser_download_url\":\"" + b + "/good/mac2.zip\",\"size\":666}]}");
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/multi");
+            object infoMulti = CallStatic(upd, "Check");
+            Check((string)PropOf(infoMulti, "assetName") == "zhixingtai-" + vGood + "-win-x64.zip" && (long)PropOf(infoMulti, "assetSize") == goodZip.Length, "多平台资产时选 Windows zip（不选 mac / linux）", (string)PropOf(infoMulti, "assetName"));
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/maconly");
+            object infoMacOnly = CallStatic(upd, "Check");
+            string errMacOnly = "";
+            try { CallStatic(upd, "DownloadAndStage", infoMacOnly, (Action<int, string>)null); } catch (TargetInvocationException tie) { errMacOnly = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check((string)PropOf(infoMacOnly, "assetName") == "" && errMacOnly.IndexOf("没有 zip 安装包") >= 0, "只有 mac zip 时拒绝升级（不给错平台安装包）", (string)PropOf(infoMacOnly, "assetName") + " | " + errMacOnly);
 
             Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/good");
             object info = CallStatic(upd, "Check");

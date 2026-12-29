@@ -35,13 +35,14 @@ try { contextBridge.exposeInMainWorld('chrome', { webview: bridgeApi }); } catch
    contextBridge 暴露的顶层属性在页面里是只读的，换令牌后就改不动 window.ZXT_MCP_URL 了。
    页面层 desktop.js 在启动时把 zxtInit 拷贝到可写的 window.ZXT_* 上。 */
 const zxtInit = Object.freeze({
-  version: String(init.version || '5.92'),
+  version: String(init.version || '5.93'),
   mcpUrl: String(init.mcpUrl || ''),
   mcpAudit: String(init.mcpAudit || ''),
   mcpConfig: String(init.mcpConfig || ''),
   mcpStdio: String(init.mcpStdio || ''),
   pluginBridge: String(init.pluginBridge || ''),
   pluginToken: String(init.pluginToken || ''),
+  phoneUrl: String(init.phoneUrl || ''),
   platform: String(init.platform || process.platform)
 });
 try { contextBridge.exposeInMainWorld('zxtInit', zxtInit); } catch (_) { }

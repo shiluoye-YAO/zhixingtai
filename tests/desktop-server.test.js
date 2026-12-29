@@ -78,7 +78,7 @@ function req(port, method, p, body, headers) {
   ok(/令牌/.test(JSON.parse(r.text).error));
   r = await req(port, 'GET', '/api/today', null, { Authorization: 'Bearer ' + T });
   eq(r.status, 200); eq(JSON.parse(r.text).date, '2026-12-29');
-  eq(r.headers['x-zxt-api'], '1'); eq(r.headers['x-zxt-version'], '5.92');
+  eq(r.headers['x-zxt-api'], '1'); eq(r.headers['x-zxt-version'], '5.93');
   eq(r.headers['access-control-allow-origin'], '*');
   r = await req(port, 'GET', '/api?t=' + T);
   eq(r.status, 200);
@@ -90,7 +90,7 @@ function req(port, method, p, body, headers) {
   r = await req(port, 'GET', '/api/openapi.json?t=' + T);
   eq(r.status, 200);
   const oa = JSON.parse(r.text);
-  eq(oa.openapi, '3.0.3'); eq(oa.info.version, '5.92');
+  eq(oa.openapi, '3.0.3'); eq(oa.info.version, '5.93');
   ok(oa.paths['/tasks/{id}'].delete, 'openapi 含 DELETE /tasks/{id}');
   ok(oa.paths['/tasks/{id}/complete'].post, 'openapi 含 complete');
   ok(oa.paths['/countdowns'].get && oa.paths['/countdowns'].post, 'openapi 含 countdowns');
@@ -147,7 +147,7 @@ function req(port, method, p, body, headers) {
   eq(r.status, 405);
   r = await req(port, 'POST', base('/mcp'), { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
   eq(r.status, 200); let j = JSON.parse(r.text);
-  eq(j.result.protocolVersion, '2025-03-26'); eq(j.result.serverInfo.version, '5.92'); eq(j.result.serverInfo.name, 'zhixingtai');
+  eq(j.result.protocolVersion, '2025-03-26'); eq(j.result.serverInfo.version, '5.93'); eq(j.result.serverInfo.name, 'zhixingtai');
   ok(j.result.capabilities.tools && j.result.capabilities.resources && j.result.capabilities.prompts, 'capabilities 三项');
   r = await req(port, 'POST', base('/mcp'), { jsonrpc: '2.0', id: 2, method: 'ping' });
   eq(JSON.parse(r.text).result && Object.keys(JSON.parse(r.text).result).length, 0);
@@ -277,11 +277,43 @@ function req(port, method, p, body, headers) {
   eq(r.status, 200); eq(JSON.parse(r.text).method, 'GET');
   r = await req(port, 'GET', '/fetch?url=' + encodeURIComponent('file:///etc/passwd'));
   eq(r.status, 400);
-  /* Windows 专属能力明确 501 不假装实现 */
-  for (const p of ['/ocr', '/image', '/office', '/extract']) {
-    r = await req(port, 'POST', p, 'x');
-    eq(r.status, 501); eq(JSON.parse(r.text).ok, false); ok(/仅 Windows/.test(JSON.parse(r.text).error));
-  }
+  /* 跨平台文件工具：缺工具给明确安装提示，有工具时正常处理 */
+  const envKeys = ['ZXT_FILE_TOOL_DISABLE', 'ZXT_TESSERACT', 'ZXT_MAGICK', 'ZXT_SOFFICE', 'ZXT_7Z', 'ZXT_TEXTUTIL', 'ZXT_TAR', 'ZXT_UNZIP', 'ZXT_SIPS', 'ZXT_PYTHON3', 'ZXT_PYTHON'];
+  const savedEnv = {}; for (const k of envKeys) savedEnv[k] = process.env[k];
+  const resetEnv = () => { for (const k of envKeys) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; } };
+  const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const fakeTool = (name, src) => { const p = path.join(tmp, name); fs.writeFileSync(p, src, 'utf8'); return p; };
+  try {
+    process.env.ZXT_FILE_TOOL_DISABLE = '1';
+    let j;
+    r = await req(port, 'POST', '/ocr', 'data:image/png;base64,' + PNG1);
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, false); ok(/tesseract/.test(j.error), '缺 tesseract 时提示安装');
+    r = await req(port, 'POST', '/image', { name: 'a.tif', data: PNG1 });
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, false); ok(/ImageMagick|python|sips/.test(j.error), '缺 TIFF 工具时提示');
+    r = await req(port, 'POST', '/office', { name: 'a.doc', ext: '.doc', data: Buffer.from('x').toString('base64') });
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, false); ok(/LibreOffice/.test(j.error), '缺 Office 工具时提示');
+    r = await req(port, 'POST', '/extract', { name: 'a.7z', data: Buffer.from('x').toString('base64') });
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, false); ok(/7-Zip|tar|unzip/.test(j.error), '缺解压工具时提示');
+    r = await req(port, 'GET', '/ocr'); eq(r.status, 405);
+    r = await req(port, 'POST', '/ocr', 'not-a-data-url'); eq(r.status, 400);
+    r = await req(port, 'POST', '/image', { name: 'a.tif' }); eq(r.status, 400);
+    r = await req(port, 'POST', '/office', { name: 'a.doc' }); eq(r.status, 400);
+    r = await req(port, 'POST', '/extract', { name: 'a.7z' }); eq(r.status, 400);
+
+    delete process.env.ZXT_FILE_TOOL_DISABLE;
+    process.env.ZXT_TESSERACT = fakeTool('fake-tesseract.js', "process.stdout.write('识别的文字 hello');\n");
+    r = await req(port, 'POST', '/ocr', 'data:image/png;base64,' + PNG1);
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, true); eq(j.text, '识别的文字 hello');
+    process.env.ZXT_MAGICK = fakeTool('fake-magick.js', "const fs=require('fs');const out=process.argv[process.argv.length-1];fs.writeFileSync(out.replace('%d','0'), Buffer.from('" + PNG1 + "','base64'));\n");
+    r = await req(port, 'POST', '/image', { name: 'a.tif', data: PNG1 });
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, true); eq(j.pages.length, 1); ok(j.pages[0].startsWith('data:image/png;base64,'));
+    process.env.ZXT_SOFFICE = fakeTool('fake-soffice.js', "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);const od=a[a.indexOf('--outdir')+1];const inp=a[a.length-1];fs.writeFileSync(path.join(od, path.basename(inp, path.extname(inp))+'.txt'), '旧版内容');\n");
+    r = await req(port, 'POST', '/office', { name: 'a.doc', ext: '.doc', data: Buffer.from('fake doc').toString('base64') });
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, true); eq(j.text, '旧版内容');
+    process.env.ZXT_7Z = fakeTool('fake-7z.js', "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);const o=a.find(x=>x.startsWith('-o')).slice(2);fs.mkdirSync(path.join(o,'sub'),{recursive:true});fs.writeFileSync(path.join(o,'sub','hello.txt'),'解压内容');\n");
+    r = await req(port, 'POST', '/extract', { name: 'a.7z', data: Buffer.from('fake 7z').toString('base64') });
+    eq(r.status, 200); j = JSON.parse(r.text); eq(j.ok, true); eq(j.files.length, 1); eq(j.files[0].name, 'sub/hello.txt'); eq(Buffer.from(j.files[0].data, 'base64').toString('utf8'), '解压内容');
+  } finally { resetEnv(); }
 
   /* 8. 写限流（REST 与 MCP 共用令牌桶：突发 120、每秒补 40） */
   const many = [];
@@ -325,7 +357,7 @@ function req(port, method, p, body, headers) {
         try { child.kill(); } catch (_) { }
         try {
           const a = JSON.parse(lines[0]); const b = JSON.parse(lines[1]);
-          ok(a.result && a.result.serverInfo.version === '5.92', 'stdio initialize');
+          ok(a.result && a.result.serverInfo.version === '5.93', 'stdio initialize');
           ok(b.result && b.result.prompts.length === 5, 'stdio prompts/list');
           resolve();
         } catch (e) { reject(e); }

@@ -29,6 +29,7 @@
       window.ZXT_MCP_STDIO = String(zi.mcpStdio || '');
       window.ZXT_PLUGIN_BRIDGE = String(zi.pluginBridge || '');
       window.ZXT_PLUGIN_TOKEN = String(zi.pluginToken || '');
+      window.ZXT_PHONE_URL = String(zi.phoneUrl || '');
       window.ZXT_PLATFORM = String(zi.platform || '');
       window.zxtNativeApplied = true;
     } catch (_) { }

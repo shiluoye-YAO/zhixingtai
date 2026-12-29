@@ -12,10 +12,11 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { fileURLToPath } = require('url');
 const { createZxtServer } = require('./server');
+const { createPhoneServer } = require('./phone-server');
 
 const APP_NAME = 'Zhixingtai';
 const DISPLAY_NAME = '知行台';
-const VERSION = '5.92';
+const VERSION = '5.93';
 const REPO_OWNER = 'shiluoye-YAO';
 const REPO_NAME = 'zhixingtai';
 const APP_ROOT = path.resolve(__dirname, '..', 'app');
@@ -32,6 +33,8 @@ let dataDir = '';
 let mainWindow = null;
 let tray = null;
 let server = null;
+let phoneServer = null;
+let phoneUrl = '';
 let config = null;
 let quitting = false;
 let miniState = null;
@@ -589,11 +592,24 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
     await server.start(8787);
+    /* 手机传文件：只监听局域网，令牌随机；成功启动后把地址注入页面，设置页/命令面板就会出现入口 */
+    try {
+      phoneServer = createPhoneServer({
+        inboxDir: path.join(dataDir, 'inbox'),
+        onFile: (saved, name, token) => post('phonefile|' + String(name).replace(/\|/g, '_') + '|' + saved + '|' + token)
+      });
+      phoneUrl = await phoneServer.start();
+      writeLog('info', '手机传文件已启动：' + phoneUrl.replace(/t=[0-9a-f]+/, 't=***'));
+    } catch (e) {
+      phoneServer = null; phoneUrl = '';
+      writeLog('warn', '手机传文件启动失败：' + String(e && e.message || e));
+    }
     ipcMain.on('zxt-init', (e) => {
       e.returnValue = {
         version: VERSION, mcpUrl: server.mcpUrl, mcpAudit: server.mcpAuditUrl, mcpConfig: server.mcpConfigUrl,
         mcpStdio: path.join(__dirname, 'mcp-stdio.js'),
-        pluginBridge: server.pluginBridgeUrl(), pluginToken: server.pluginToken, platform: process.platform
+        pluginBridge: server.pluginBridgeUrl(), pluginToken: server.pluginToken, platform: process.platform,
+        phoneUrl: phoneUrl
       };
     });
     ipcMain.on('zxt-from-page', (e, msg) => { onPageMessage(msg); });
@@ -610,6 +626,6 @@ if (!app.requestSingleInstanceLock()) {
     } catch (_) { }
   });
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch (_) { } stopTts(); if (server) { try { server.close(); } catch (_) { } } });
+  app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch (_) { } stopTts(); if (phoneServer) { try { phoneServer.stop(); } catch (_) { } } if (server) { try { server.close(); } catch (_) { } } });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin' || !tray) { quitting = true; app.quit(); } });
 }

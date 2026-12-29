@@ -431,6 +431,9 @@ internal static class Updater
 			if (dictionary.TryGetValue("assets", out value) && value is object[] array)
 			{
 				object[] array2 = array;
+				string latestLower = updateInfo.latest.ToLowerInvariant();
+				string idealName = "zhixingtai-" + latestLower + "-win-x64.zip";
+				int bestScore = -1;
 				foreach (object obj in array2)
 				{
 					Dictionary<string, object> dictionary2 = obj as Dictionary<string, object>;
@@ -439,12 +442,44 @@ internal static class Updater
 						continue;
 					}
 					string text3 = Str(dictionary2, "name");
-					if (!text3.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+					string lower = text3.ToLowerInvariant();
+					if (!lower.EndsWith(".zip", StringComparison.Ordinal))
 					{
 						continue;
 					}
-					if (updateInfo.assetName.Length == 0 || text3.IndexOf(updateInfo.latest, StringComparison.OrdinalIgnoreCase) >= 0)
+					/* v5.93：同一 Release 里还有 macOS / Linux 的 zip，Windows 一键升级只能拿 Windows 安装包，绝不能拿 mac / linux 包 */
+					if (lower.IndexOf("mac", StringComparison.Ordinal) >= 0 || lower.IndexOf("osx", StringComparison.Ordinal) >= 0 || lower.IndexOf("darwin", StringComparison.Ordinal) >= 0 || lower.IndexOf("linux", StringComparison.Ordinal) >= 0 || lower.IndexOf("arm64", StringComparison.Ordinal) >= 0 || lower.IndexOf("aarch64", StringComparison.Ordinal) >= 0)
 					{
+						continue;
+					}
+					int score = 0;
+					if (lower.IndexOf(latestLower, StringComparison.Ordinal) >= 0)
+					{
+						score += 8;
+					}
+					if (lower.IndexOf("win", StringComparison.Ordinal) >= 0)
+					{
+						score += 4;
+					}
+					if (lower.IndexOf("x64", StringComparison.Ordinal) >= 0)
+					{
+						score += 1;
+					}
+					if (lower.IndexOf("portable", StringComparison.Ordinal) >= 0)
+					{
+						score -= 2;
+					}
+					if (lower.IndexOf("zhixingtai", StringComparison.Ordinal) >= 0)
+					{
+						score += 1;
+					}
+					if (lower == idealName)
+					{
+						score += 3;
+					}
+					if (updateInfo.assetName.Length == 0 || score > bestScore)
+					{
+						bestScore = score;
 						updateInfo.assetName = text3;
 						updateInfo.assetUrl = Str(dictionary2, "browser_download_url");
 						updateInfo.assetApiUrl = Str(dictionary2, "url");
