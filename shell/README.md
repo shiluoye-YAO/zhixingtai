@@ -20,7 +20,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.85.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.85`） |
+| `AssemblyInfo.cs` | 版本号 `5.86.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.86`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -40,6 +40,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.86）
+
+REST 路由再补 8 条，**27 → 35 个接口**（`LocalServer.cs`）：
+
+- `RestRoutes[35]`：新增 `PATCH /api/events/{id}`→`update_event`、`POST /api/habits`→`create_habit`、`PATCH /api/habits/{id}`→`update_habit`、`DELETE /api/habits/{id}`→`delete_habit`、`POST /api/countdowns`→`create_countdown`、`PATCH /api/countdowns/{id}`→`update_countdown`、`DELETE /api/countdowns/{id}`→`delete_countdown`、`POST /api/batch`→`batch`；`update_task` 的说明补上 `desc`、`links`、`steps`。
+- `RestApi` 分派：`events` 分支加 PATCH；`habits` 分支加 POST（新建）与 PATCH / DELETE `{id}`；`countdowns` 分支加 POST / PATCH / DELETE；新增 `batch` 分支（`POST /api/batch`，整包 body 传给页面 `batch` 处理）。
+- OpenAPI 由路由表自动生成，path 从 17 条变成 20 条（33 个操作）；`ApiVersion` 与 MCP `serverInfo.version` 同步为 `5.86`；`AssemblyInfo` 5.86.0.0。
+- 网页层 `app/js/api.js` 加 8 个 REST 专用处理（`update_event`、`create_habit`、`update_habit`、`delete_habit`、`create_countdown`、`update_countdown`、`delete_countdown`、`batch`），`normSteps` / `normLinks` 把 `steps` / `links` 规范化；`app/js/selftest.js` 112 → 118 项；`app/js/view-settings.js` 文案改 35。
+
+验证：`%TEMP%\zxt-restlab\RestLab.cs` 60 项断言全过（索引 35 接口、8 条新路由、版本头 5.86、OpenAPI 20 路径 33 操作、v5.86 接口行为）；`tests/api-rest.test.js` 97 项断言全过；`tests/zxt-cli.test.js` 45 项断言全过；安装版真机端到端 99 项全过。
+
+另：`tools/publish.ps1` 发布时把 `tools\zxt-completion.ps1` 复制到安装目录，并把安装目录追加进用户 `Path`、在两个 PowerShell profile 写入补全加载块（都幂等）。
 
 ## 改了什么（5.85）
 

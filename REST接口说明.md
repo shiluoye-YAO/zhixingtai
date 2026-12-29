@@ -1,6 +1,6 @@
 # 知行台 · 本地 REST API 说明
 
-v5.84 起，桌面版内置的本地服务除了给 AI 客户端用的 MCP，还多了一套普通的 HTTP JSON 接口（`/api/...`）。脚本、Windows 快捷指令、Python、curl 都能用。**数据落在同一份知行台里**——和手动点按钮、和 MCP 工具是同一条路径（页面里的 `ZxtApi`）。v5.85 把接口从 20 个补到 **27 个**（能删任务 / 日程 / 事项、改事项、取消打卡、看月度收支和倒数日），并自带命令行工具 `zxt`（见下文）。
+v5.84 起，桌面版内置的本地服务除了给 AI 客户端用的 MCP，还多了一套普通的 HTTP JSON 接口（`/api/...`）。脚本、Windows 快捷指令、Python、curl 都能用。**数据落在同一份知行台里**——和手动点按钮、和 MCP 工具是同一条路径（页面里的 `ZxtApi`）。v5.85 把接口从 20 个补到 27 个（能删任务 / 日程 / 事项、改事项、取消打卡、看月度收支和倒数日），并自带命令行工具 `zxt`（见下文）；v5.86 再补到 **35 个**（日程可改、习惯和倒数日能增删改、`POST /api/batch` 批量完成 / 删除 / 改多条，任务还能改 `desc` / `links` / `steps`），`zxt` 也装进了 PATH 并支持 Tab 补全、过滤与新子命令。
 
 - 只监听 `127.0.0.1`，外网/局域网其他设备访问不到
 - 令牌和 MCP 共用（存在本机数据目录的 `mcp-token.txt`，地址里也带着）
@@ -33,18 +33,18 @@ http://127.0.0.1:8787/api?t=<令牌>
 | 状态码 | 什么时候 |
 | --- | --- |
 | 200 | 成功 |
-| 400 | 请求体不是合法 JSON；业务校验没过（如 `title 不能为空`、`amount 必须大于 0`、`id 不能为空`、`title 不能为空`） |
+| 400 | 请求体不是合法 JSON；业务校验没过（如 `title 不能为空`、`name 不能为空`、`amount 必须大于 0`、`id 不能为空`、`date 格式要 YYYY-MM-DD`、`start 格式要 HH:MM`、`没有要改的字段（…）`、`一次性最多 100 个 id`、`resource 只能是 tasks / events / notes / habits / countdowns`） |
 | 401 | 没带令牌或令牌不对 |
 | 403 | 只读模式开着，却调了写接口 |
-| 404 | 路径不存在；或 `找不到任务：xxx` / `找不到日程：xxx` / `找不到事项：xxx` / `找不到习惯：xxx` |
+| 404 | 路径不存在；或 `找不到任务：xxx` / `找不到日程：xxx` / `找不到事项：xxx` / `找不到习惯：xxx` / `找不到倒数日：xxx` |
 | 405 | 路径对、方法不对（错误信息里会说这个接口支持什么方法） |
 | 503 | 知行台窗口还没打开 / 页面还没准备好 |
 
-响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.85`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。
+响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.86`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。
 
-## 接口一览（27 个）
+## 接口一览（35 个）
 
-`GET /api` 返回机器可读的接口清单（含 `readOnly` 当前状态），`GET /api/openapi.json` 返回 OpenAPI 3.0 描述（17 条路径 / 25 个操作），可直接导入 Postman、Apifox、Swagger Editor。
+`GET /api` 返回机器可读的接口清单（含 `readOnly` 当前状态），`GET /api/openapi.json` 返回 OpenAPI 3.0 描述（20 条路径 / 33 个操作），可直接导入 Postman、Apifox、Swagger Editor。
 
 ### 读
 
@@ -60,7 +60,7 @@ http://127.0.0.1:8787/api?t=<令牌>
 | `GET /api/notes` | `include_done`（true/false/1/0）、`limit`（1–200） | 列事项，默认不含已完成 |
 | `GET /api/habits` | — | 列习惯、今天是否打卡、连续天数 |
 | `GET /api/money` | `month`（YYYY-MM，默认本月） | 月度收支：`month`、`out`、`in`、`net`、`budget`、`count`、`cats`（分类汇总）、`items`（最近 100 笔明细，带 `type` 与 `category`） |
-| `GET /api/countdowns` | — | 倒数日：`total`、`countdowns`（含 `nextDate`、`days`、`yearly`、`icon`、`note`） |
+| `GET /api/countdowns` | — | 倒数日：`total`、`countdowns`（含 `nextDate`、`days`、`yearly`、`lunarYearly`、`icon`、`note`） |
 | `GET /api/search` | `q`（或 `query`）必填，`scope`=all/task/note/event，`limit`（1–100） | 在任务、事项、日程里搜 |
 | `GET /api` | — | 接口清单（方法、路径、说明、`readOnly`） |
 | `GET /api/openapi.json` | — | OpenAPI 3.0 描述 |
@@ -69,47 +69,68 @@ http://127.0.0.1:8787/api?t=<令牌>
 
 | 方法与路径 | 请求体（JSON） | 说明 |
 | --- | --- | --- |
-| `POST /api/tasks` | `title` 必填；`est`（5–480 分钟）、`due`、`dueTime`（HH:MM）、`course`、`priority`（0 高 / 1 中 / 2 低）、`prefer`、`after`（前置任务 id）、`repeat`（daily/weekdays/weekly/biweekly/monthly）、`repeatUntil`、`steps`（字符串数组） | 建任务，写完立刻触发自动排期与界面刷新 |
-| `PATCH /api/tasks/{id}` | 只传要改的字段：`title`、`due`、`dueTime`、`est`、`priority`、`course`、`status`（todo/doing/done）、`repeat`、`repeatUntil` | 改任务；`PUT` 等价 |
+| `POST /api/tasks` | `title` 必填；`est`（5–480 分钟）、`due`、`dueTime`（HH:MM）、`course`、`priority`（0 高 / 1 中 / 2 低）、`prefer`、`after`（前置任务 id）、`repeat`（daily/weekdays/weekly/biweekly/monthly）、`repeatUntil`、`steps`（字符串数组或 `{title\|t, done}` 对象数组）、`desc`（≤2000 字）、`links`（≤6 条 http(s)） | 建任务，写完立刻触发自动排期与界面刷新 |
+| `PATCH /api/tasks/{id}` | 只传要改的字段：`title`、`due`、`dueTime`、`est`、`priority`、`course`、`status`（todo/doing/done）、`repeat`、`repeatUntil`、`desc`（≤2000 字，传空清空）、`links`（数组或换行/分号分隔的字符串，只留 http(s)、去重、≤6 条）、`steps`（字符串数组 / `{title\|t, done}` 对象数组 / 换行字符串，≤50 步；对象显式给了 `done` 就按给的来，没给就沿用同名步骤原来的完成状态） | 改任务；`PUT` 等价；`title` 改空 400 |
 | `POST /api/tasks/{id}/complete` | —（不需要请求体） | 完成任务；重复任务自动生成下一条，结果里 `next` 是下一条、`repeatStopped` 说明是否到截止日 |
 | `DELETE /api/tasks/{id}` | — | 删任务（进回收站，可在知行台恢复）；返回 `{id, title, deleted:true}`，找不到 404 |
 | `POST /api/events` | `title` 必填；`date`（默认今天）、`start`（默认 09:00）、`end`、`place`、`type`、`note` | 加日程 |
+| `PATCH /api/events/{id}` | 只传要改的字段：`title`、`date`（YYYY-MM-DD）、`start` / `end`（HH:MM）、`place`、`type`（空回退 `其他`）、`note` | 改日程；自动排期生成的日程（`auto: true`）不能直接改（400，提示去改任务或先关掉自动排期）；标题改空 400、时间格式不对 400、空 patch 400、找不到 404 |
 | `DELETE /api/events/{id}` | — | 删日程（进回收站）；找不到 404 |
 | `POST /api/notes` | `title` 必填；`content`、`due`、`priority` | 记事项 |
 | `PATCH /api/notes/{id}` | 只传要改的字段：`title`、`content`、`due`、`priority`（0 高 / 1 中 / 2 低）、`done`（布尔，字符串 `"true"`/`"false"` 也认）、`pinned`、`tags`（数组，或逗号/空白分隔的字符串，最多 12 个） | 改事项；`title` 改成空 400，找不到 404 |
 | `DELETE /api/notes/{id}` | — | 删事项（进回收站）；找不到 404 |
+| `POST /api/habits` | `name` 必填（截 20 字）；`icon`（默认 ✅）、`target`（1–7，默认 7）、`remind`（HH:MM，可空） | 新建习惯；返回带 `id`、`checked`、`streak` |
+| `PATCH /api/habits/{id}` | 只传要改的字段：`name`、`icon`、`target`、`remind` | 改习惯；`name` 改空 400、空 patch 400、找不到 404 |
+| `DELETE /api/habits/{id}` | — | 删习惯（连同打卡记录进回收站）；返回 `{id, name, deleted:true}`，找不到 404 |
 | `POST /api/habits/{id}/check` | 可选 `date`（YYYY-MM-DD，默认今天） | 给习惯打卡（也可把 `date` 放查询参数） |
 | `POST /api/habits/{id}/uncheck` | 可选 `date`（YYYY-MM-DD，默认今天） | 取消打卡（也可把 `date` 放查询参数）；找不到习惯 404 |
+| `POST /api/countdowns` | `title` 必填（截 40 字）；`date`（默认今天）、`icon`（默认 📌）、`note`（≤200 字）、`yearly`、`lunarYearly` | 新建倒数日；返回带 `nextDate`、`days`、`yearly`、`lunarYearly` |
+| `PATCH /api/countdowns/{id}` | 只传要改的字段：`title`、`date`、`icon`、`note`、`yearly`、`lunarYearly` | 改倒数日；`title` 改空 400、日期格式不对 400、空 patch 400、找不到 404 |
+| `DELETE /api/countdowns/{id}` | — | 删倒数日（进回收站）；返回 `{id, title, deleted:true}`，找不到 404 |
 | `POST /api/money` | `amount` 必填且 > 0；`type`=out/in（默认 out）、`category`、`note`、`date` | 记一笔收支 |
+| `POST /api/batch` | `resource`=tasks/events/notes/habits/countdowns；`op`=complete（只支持 tasks）/delete/update；`ids`（1–100 个）；`op=update` 时 `patch` 必填（要改的字段，同各资源 PATCH） | 批量操作：逐条执行、单条失败不影响其它条，返回 `{resource, op, total, succeeded, failed:[{id, error}], items}`；未知 resource / op、`complete` 用在非 tasks、缺 ids、超过 100 个、`update` 没带 patch 都整体 400 |
 
 > 写接口的请求体必须是 JSON 对象，带 `Content-Type: application/json`。
 
-## 不想自己拼 HTTP？用命令行工具 zxt（v5.85 起）
+## 不想自己拼 HTTP？用命令行工具 zxt（v5.85 起，v5.86 扩充）
 
-`zxt.cmd`（仓库根目录、安装目录 `%LOCALAPPDATA%\Programs\Zhixingtai\zxt.cmd` 都有）是一个薄封装：自动从 `mcp-url.txt` 读地址和令牌，走的就是上面这套 REST。Windows PowerShell 5.1 / 7 都能跑。
+`zxt.cmd`（仓库根目录、安装目录 `%LOCALAPPDATA%\Programs\Zhixingtai\zxt.cmd` 都有）是一个薄封装：自动从 `mcp-url.txt` 读地址和令牌，走的就是上面这套 REST。Windows PowerShell 5.1 / 7 都能跑。v5.86 起发布脚本会把 `%LOCALAPPDATA%\Programs\Zhixingtai` 加进用户 `Path`（新开终端直接敲 `zxt` 就行），并在 PowerShell 的 profile 里写入受保护的补全加载块：`zxt <Tab>` 能补全命令、子命令、参数、枚举值和「今天 / 明天 / 后天」。
 
 ```bat
 zxt today                                     :: 今天总览
 zxt ls                                        :: 所有未完成任务（--status todo / doing / done / all 可选）
-zxt add "写实验报告" --due 2026-12-31 --est 90 --course 数据结构 --priority 0
-zxt done tk_xxxx                              :: 完成（重复任务自动生成下一条）
-zxt rm tk_xxxx                                :: 删任务（进回收站）
+zxt ls --overdue --sort priority              :: 只看逾期，按优先级排
+zxt ls --due-within 3 --priority 高 --q 论文  :: 3 天内截止、高优先、标题/备注含「论文」
+zxt add "写实验报告" --due 2026-12-31 --est 90 --course 数据结构 --priority 0 --steps "查资料;写正文" --desc "先列提纲"
+zxt edit tk_xxxx --due 2027-01-02 --priority 高 --links "https://example.com/a"
+zxt done tk_xxxx                              :: 完成（重复任务自动生成下一条）；zxt done tk_a tk_b tk_c 批量完成
+zxt rm tk_xxxx                                :: 删任务（进回收站）；zxt rm tk_a tk_b 批量删除
 zxt search 实验报告 --scope task
 zxt events --from 2026-12-29 --to 2027-01-04
+zxt ev add 组会 --date 2027-01-05 --start 14:00 --end 15:30 --place A302
+zxt ev edit ev_xxxx --start 15:00 --end 16:30 --place "2 教" --note "带 PPT"
+zxt ev rm ev_xxxx
 zxt note "借书" --content "图书馆三楼" --due 2027-01-03
 zxt habits
+zxt habit add 喝水 --icon 💧 --target 6 --remind 09:00
+zxt habit edit hb_xxxx --target 7 --remind 08:30
+zxt habit rm hb_xxxx
 zxt check hb_xxxx                             :: 打卡；zxt uncheck hb_xxxx 取消打卡
 zxt pay 12.5 --cat 餐饮 --note 午饭           :: 记支出；zxt earn 1000 --cat 生活费 记收入
 zxt money --detail                            :: 本月收支（zxt money 2026-11 看指定月）
 zxt countdowns
+zxt cd add 考研 --date 2027-12-26 --icon 🎯 --note "初试" --yearly 0
+zxt cd edit cd_xxxx --date 2027-12-25
+zxt cd rm cd_xxxx
 zxt plan --horizon 3 --max 240
 zxt stats --days 7
+zxt completion                                :: 查看补全脚本
 zxt api                                       :: 看接口清单
 zxt api GET /countdowns                       :: 直接调任意 REST
 zxt api POST /notes @body.json                :: 请求体写在文件里（终端会吃 JSON 引号，所以推荐 @文件；- 表示从标准输入读）
 ```
 
-全部命令和参数见 `zxt help`。退出码：0 成功、1 请求或参数错误（stderr 打印原因）、2 不认识的命令。地址也可用环境变量 `ZXT_URL` 覆盖（形如 `http://127.0.0.1:8787/mcp?t=<令牌>`）。
+全部命令和参数见 `zxt help`。`zxt ls` 的过滤参数：`--status`、`--course`、`--due-before`、`--due-after`、`--due-within N`（N 天内到期）、`--overdue`、`--no-due`、`--q/--keyword 关键词`、`--priority 高|中|低（或 0|1|2）`、`--sort due|priority|est|title`、`--limit N`。退出码：0 成功、1 请求或参数错误（stderr 打印原因）、2 不认识的命令。地址也可用环境变量 `ZXT_URL` 覆盖（形如 `http://127.0.0.1:8787/mcp?t=<令牌>`）。
 
 > 如果是自己写脚本调用，直接看下面的例子；`zxt api` 也能当 curl 的替代品调试接口。
 
@@ -136,8 +157,21 @@ $task.id
 # 改它的截止日
 Invoke-RestMethod "$base/tasks/$($task.id)" -Method Patch -Headers $h -ContentType $json -Body '{"due":"2027-01-02"}'
 
+# 改描述 / 步骤 / 链接
+Invoke-RestMethod "$base/tasks/$($task.id)" -Method Patch -Headers $h -ContentType $json -Body '{"desc":"先列提纲","steps":["查资料","写正文"],"links":["https://example.com/a"]}'
+
 # 完成它
 Invoke-RestMethod "$base/tasks/$($task.id)/complete" -Method Post -Headers $h
+
+# 改日程 / 新建习惯 / 新建倒数日
+Invoke-RestMethod "$base/events/$($ev.id)" -Method Patch -Headers $h -ContentType $json -Body '{"start":"15:00","end":"16:30","place":"2 教"}'
+Invoke-RestMethod "$base/habits" -Method Post -Headers $h -ContentType $json -Body '{"name":"喝水","icon":"💧","target":6,"remind":"09:00"}'
+Invoke-RestMethod "$base/countdowns" -Method Post -Headers $h -ContentType $json -Body '{"title":"考研","date":"2027-12-26","icon":"🎯"}'
+
+# 批量完成 / 批量改优先级 / 批量删除
+Invoke-RestMethod "$base/batch" -Method Post -Headers $h -ContentType $json -Body '{"resource":"tasks","op":"complete","ids":["tk_1","tk_2","tk_3"]}'
+Invoke-RestMethod "$base/batch" -Method Post -Headers $h -ContentType $json -Body '{"resource":"tasks","op":"update","ids":["tk_1","tk_2"],"patch":{"priority":0}}'
+Invoke-RestMethod "$base/batch" -Method Post -Headers $h -ContentType $json -Body '{"resource":"tasks","op":"delete","ids":["tk_1","tk_2"]}'
 
 # 列一周日程（重复日程会展开）
 (Invoke-RestMethod "$base/events?from=2026-12-29&to=2027-01-04" -Headers $h).total
@@ -196,7 +230,7 @@ print(call("POST", "/tasks", {"title": "背单词", "est": 30, "repeat": "daily"
 | 自己写脚本、快捷指令、curl、Python | REST（`/api/...`），或直接用 `zxt` 命令行 |
 | 想用 Postman 点着试 | 先把 `GET /api/openapi.json`（带上令牌）保存成文件，再导入 |
 
-两套东西共用同一个令牌、同一份「只读模式」开关和同一份调用审计；REST 比 MCP 多 9 个处理：`get_task`（看单条）、`list_events`（按日期段列日程，重复日程展开）、`delete_task`、`delete_event`、`update_note`、`delete_note`、`uncheck_habit`、`money_month`、`list_countdowns`——MCP 工具清单仍是 15 个（v5.85）。
+两套东西共用同一个令牌、同一份「只读模式」开关和同一份调用审计；REST 比 MCP 多 17 个处理：`get_task`（看单条）、`list_events`（按日期段列日程，重复日程展开）、`delete_task`、`delete_event`、`update_note`、`delete_note`、`uncheck_habit`、`money_month`、`list_countdowns`、`update_event`、`create_habit`、`update_habit`、`delete_habit`、`create_countdown`、`update_countdown`、`delete_countdown`、`batch`——MCP 工具清单仍是 15 个（v5.86，只给 `create_task` / `update_task` 的参数说明补了 `desc` / `links` / `steps`）。
 
 ## 注意
 

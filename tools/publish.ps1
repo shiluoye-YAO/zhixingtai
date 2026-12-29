@@ -70,7 +70,64 @@ if ($missing -or $dstCount -lt $srcCount) {
 
 Say "校验通过：源码 $srcCount 个文件，目标 $dstCount 个文件"
 
-# 4. 顺手把命令行工具 zxt 带到安装目录（失败不影响发布）
+# 4. 顺手把命令行工具 zxt 带到安装目录，并装好 PATH 和 PowerShell 补全（失败不影响发布）
+function Add-UserPath([string]$dir) {
+  # 往 HKCU\Environment\Path 里加目录（幂等；保留原来的 REG_EXPAND_SZ 类型；写完广播 WM_SETTINGCHANGE）
+  try {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    if (-not $key) { return $false }
+    $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $norm = $dir.TrimEnd('\').ToLowerInvariant()
+    foreach ($p in ($raw -split ';')) {
+      if (-not $p -or -not $p.Trim()) { continue }
+      $exp = [Environment]::ExpandEnvironmentVariables($p.Trim()).TrimEnd('\').ToLowerInvariant()
+      if ($exp -eq $norm) { $key.Close(); return $false }
+    }
+    $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    try { $kind = $key.GetValueKind('Path') } catch { }
+    $new = $raw.TrimEnd(';')
+    if ($new) { $new = $new + ';' + $dir } else { $new = $dir }
+    $key.SetValue('Path', $new, $kind)
+    $key.Close()
+    try {
+      if (-not ('Zxt.Native' -as [type])) {
+        Add-Type -Namespace 'Zxt' -Name 'Native' -MemberDefinition '[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+      }
+      $res = [UIntPtr]::Zero
+      [void][Zxt.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$res)
+    } catch { }
+    return $true
+  } catch {
+    Say "PATH 没加成功（不影响发布）：$($_.Exception.Message)"
+    return $false
+  }
+}
+function Add-ProfileHook([string]$scriptPath) {
+  # 在 PowerShell 5.1 和 7 的 CurrentUserAllHosts profile.ps1 里加一段受保护的 dot-source（幂等；已有标记就不动）
+  $marker = '# >>> zxt 命令补全（知行台）>>>'
+  $endMarker = '# <<< zxt 命令补全（知行台）<<<'
+  $quoted = $scriptPath.Replace("'", "''")
+  $block = @($marker, ('if (Test-Path -LiteralPath ''' + $quoted + ''') { . ''' + $quoted + ''' }'), $endMarker) -join "`r`n"
+  $docs = [Environment]::GetFolderPath('MyDocuments')
+  $profiles = @((Join-Path $docs 'PowerShell\profile.ps1'), (Join-Path $docs 'WindowsPowerShell\profile.ps1'))
+  $changed = @()
+  foreach ($pf in $profiles) {
+    try {
+      $dir = Split-Path -Parent $pf
+      if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+      $text = ''
+      if (Test-Path -LiteralPath $pf) { $text = [System.IO.File]::ReadAllText($pf, [System.Text.Encoding]::UTF8) }
+      if ($text.IndexOf($marker) -ge 0) { continue }
+      $add = $block + "`r`n"
+      if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $add = "`r`n" + $add }
+      [System.IO.File]::WriteAllText($pf, $text + $add, (New-Object System.Text.UTF8Encoding($true)))
+      $changed += $pf
+    } catch {
+      Say "补全钩子没写进 $pf（不影响发布）：$($_.Exception.Message)"
+    }
+  }
+  return $changed
+}
 try {
   $installRoot = Split-Path -Parent $Target
   $cliSrc = Join-Path $root 'tools\zxt.ps1'
@@ -82,8 +139,19 @@ try {
     Copy-Item -LiteralPath $cmdSrc -Destination (Join-Path $installRoot 'zxt.cmd') -Force
     Say "命令行工具已更新：$(Join-Path $installRoot 'zxt.cmd')"
   }
+  $compSrc = Join-Path $root 'tools\zxt-completion.ps1'
+  $compDst = Join-Path $installRoot 'tools\zxt-completion.ps1'
+  if (Test-Path -LiteralPath $compSrc) {
+    Copy-Item -LiteralPath $compSrc -Destination $compDst -Force
+    $added = Add-UserPath $installRoot
+    if ($added) { Say "已把 $installRoot 加进用户 PATH（新开终端后任意目录可直接敲 zxt）" }
+    else { Say "用户 PATH 里已有 $installRoot" }
+    $hooks = @(Add-ProfileHook $compDst)
+    if ($hooks.Count -gt 0) { Say ("已装 PowerShell 补全钩子：" + ($hooks -join '；')) }
+    else { Say "PowerShell 补全钩子已在 profile 里" }
+  }
 } catch {
-  Say "命令行工具没复制成功（不影响网页层）：$($_.Exception.Message)"
+  Say "命令行工具 / 补全没装成功（不影响网页层）：$($_.Exception.Message)"
 }
 Say "发布成功。打开（或重启）知行台即可看到改动。"
 "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  OK  $zip  $srcCount files" | Add-Content -LiteralPath $log -Encoding utf8

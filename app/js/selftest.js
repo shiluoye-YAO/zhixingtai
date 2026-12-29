@@ -96,6 +96,18 @@
       ok('REST 月度收支可用', mm1 && mm1.ok === true && /^\d{4}-\d{2}$/.test((mm1.result && mm1.result.month) || '') && typeof (mm1.result && mm1.result.out) === 'number', mm1 && mm1.result && mm1.result.month + ' 支出 ' + mm1.result.out);
       const dt1 = window.ZxtApi ? ZxtApi.callSync('delete_task', { id: '__no_such_task__' }) : null;
       ok('REST 删除任务能识别不存在', dt1 && dt1.ok === false && /找不到任务/.test(dt1.error || ''), dt1 && dt1.error);
+      const ue1 = window.ZxtApi ? ZxtApi.callSync('update_event', { id: '__no_such_event__', start: '09:00' }) : null;
+      ok('REST 改日程能识别不存在', ue1 && ue1.ok === false && /找不到日程/.test(ue1.error || ''), ue1 && ue1.error);
+      const uh1 = window.ZxtApi ? ZxtApi.callSync('update_habit', { id: '__no_such_habit__', name: 'x' }) : null;
+      ok('REST 改习惯能识别不存在', uh1 && uh1.ok === false && /找不到习惯/.test(uh1.error || ''), uh1 && uh1.error);
+      const cc1 = window.ZxtApi ? ZxtApi.callSync('create_countdown', { title: '  ' }) : null;
+      ok('REST 建倒数日校验标题', cc1 && cc1.ok === false && /title 不能为空/.test(cc1.error || ''), cc1 && cc1.error);
+      const ch1 = window.ZxtApi ? ZxtApi.callSync('create_habit', {}) : null;
+      ok('REST 建习惯校验名称', ch1 && ch1.ok === false && /name 不能为空/.test(ch1.error || ''), ch1 && ch1.error);
+      const bt1 = window.ZxtApi ? ZxtApi.callSync('batch', { resource: 'tasks', op: 'complete', ids: ['__no_such_task__'] }) : null;
+      ok('REST 批量操作可用', bt1 && bt1.ok === true && bt1.result && bt1.result.total === 1 && bt1.result.succeeded === 0 && bt1.result.failed && bt1.result.failed.length === 1, bt1 && bt1.result && (bt1.result.succeeded + ' 成功 / ' + (bt1.result.failed || []).length + ' 失败'));
+      const bt2 = window.ZxtApi ? ZxtApi.callSync('batch', { resource: 'nope', op: 'delete', ids: ['x'] }) : null;
+      ok('REST 批量拒绝未知资源', bt2 && bt2.ok === false && /resource/.test(bt2.error || ''), bt2 && bt2.error);
       ok('MCP 地址已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_URL, window.ZXT_MCP_URL || '网页版不提供');
       ok('MCP 审计已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_AUDIT, window.ZXT_MCP_AUDIT ? '已开启' : '网页版不提供');
       ok('MCP 只读配置已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_CONFIG, window.ZXT_MCP_CONFIG ? '已开启' : '网页版不提供');

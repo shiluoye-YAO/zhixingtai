@@ -57,6 +57,38 @@
     while (next <= U.todayISO() && guard++ < 36) next = addRepeat(next, t.repeat);
     return next;
   };
+  /* 步骤：接受 ["a","b"] 或 [{title|t, done}] 或换行分隔的字符串。
+     字符串（或对象没给 done）的同名步骤保留原来的完成状态（和界面里保存的逻辑一致）；对象显式给了 done 就以它为准 */
+  const normSteps = (v, oldSteps) => {
+    let raw = [];
+    if (Array.isArray(v)) raw = v;
+    else if (typeof v === 'string') raw = v.split('\n');
+    else return [];
+    const old = oldSteps || [];
+    const out = [];
+    raw.forEach(s => {
+      let text = '', done = false, explicit = false;
+      if (s && typeof s === 'object') {
+        text = str(s.title != null ? s.title : s.t).trim();
+        if (s.done != null) { explicit = true; done = !!s.done; }
+      } else text = str(s).trim();
+      if (!text) return;
+      const f = old.find(o => o && (o.t || o.title) === text);
+      if (!explicit) done = (f ? !!f.done : false);
+      out.push({ t: text, title: text, done: done });
+    });
+    return out.slice(0, 50);
+  };
+  /* 相关链接：数组或换行/分号分隔的字符串，只留 http(s)，去重，最多 6 条（和界面一致） */
+  const normLinks = (v) => {
+    let arr = [];
+    if (Array.isArray(v)) arr = v;
+    else if (typeof v === 'string') arr = v.split(/[\n;；]+/);
+    else return [];
+    const out = [];
+    arr.forEach(u => { const s = str(u).trim(); if (/^https?:\/\//i.test(s) && out.indexOf(s) < 0 && out.length < 6) out.push(s); });
+    return out;
+  };
 
   const taskView = (t) => ({
     id: t.id,
@@ -73,6 +105,7 @@
     repeat: t.repeat || '',
     repeatUntil: t.repeatUntil || '',
     repeatFrom: t.repeatFrom || '',
+    links: t.links || [],
     steps: (t.steps || []).map(s => ({ title: s.title || s.t || '', done: !!s.done })),
     doneSteps: (t.steps || []).filter(s => s.done).length,
     totalSteps: (t.steps || []).length
@@ -107,10 +140,10 @@
   const tools = [
     { name: 'get_today', description: '读取今天的日程、未完成任务、未完成事项、习惯打卡和今天记账。', inputSchema: { type: 'object', properties: {} } },
     { name: 'list_tasks', description: '列出任务，可按状态、课程、截止日期过滤。默认只返回未完成。', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['todo', 'doing', 'done', 'all'] }, course: { type: 'string' }, due_before: { type: 'string', description: 'YYYY-MM-DD' }, limit: { type: 'number' } } } },
-    { name: 'create_task', description: '新建一个任务；会立刻写进知行台，并触发自动排期。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, est: { type: 'number', description: '预计分钟，5–480' }, due: { type: 'string', description: 'YYYY-MM-DD' }, dueTime: { type: 'string', description: 'HH:MM' }, course: { type: 'string' }, priority: { type: 'number', enum: [0, 1, 2] }, prefer: { type: 'string' }, after: { type: 'string', description: '前置任务 id' }, repeat: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly'], description: '重复规则；普通任务不填' }, repeatUntil: { type: 'string', description: '重复截止日 YYYY-MM-DD' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'] } },
+    { name: 'create_task', description: '新建一个任务；会立刻写进知行台，并触发自动排期。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, est: { type: 'number', description: '预计分钟，5–480' }, due: { type: 'string', description: 'YYYY-MM-DD' }, dueTime: { type: 'string', description: 'HH:MM' }, course: { type: 'string' }, priority: { type: 'number', enum: [0, 1, 2] }, prefer: { type: 'string' }, after: { type: 'string', description: '前置任务 id' }, repeat: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly'], description: '重复规则；普通任务不填' }, repeatUntil: { type: 'string', description: '重复截止日 YYYY-MM-DD' }, steps: { type: 'array', items: { type: 'string' }, description: '步骤（字符串数组，或 {title, done}）' }, desc: { type: 'string', description: '任务要求 / 备注，最多 2000 字' }, links: { type: 'array', items: { type: 'string' }, description: '相关链接（http/https，最多 6 条）' } }, required: ['title'] } },
     { name: 'add_event', description: '新建一条日程；会立刻写进知行台。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD，默认今天' }, start: { type: 'string', description: 'HH:MM' }, end: { type: 'string', description: 'HH:MM' }, place: { type: 'string' }, type: { type: 'string' }, note: { type: 'string' } }, required: ['title'] } },
     { name: 'plan_day', description: '按当前任务和空档生成一份排期建议；只计算不写入。', inputSchema: { type: 'object', properties: { horizon: { type: 'number', description: '排几天，1–30' }, max_minutes: { type: 'number' } } } },
-    { name: 'update_task', description: '修改已有任务；只改传进来的字段。', inputSchema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, due: { type: 'string' }, dueTime: { type: 'string' }, est: { type: 'number' }, priority: { type: 'number', enum: [0, 1, 2] }, course: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'done'] }, repeat: { type: 'string', enum: ['', 'daily', 'weekdays', 'weekly', 'biweekly', 'monthly'] }, repeatUntil: { type: 'string' } }, required: ['id'] } },
+    { name: 'update_task', description: '修改已有任务；只改传进来的字段。steps 给了就整组替换（同名的保留完成状态），desc / links 也能改。', inputSchema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, due: { type: 'string' }, dueTime: { type: 'string' }, est: { type: 'number' }, priority: { type: 'number', enum: [0, 1, 2] }, course: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'done'] }, repeat: { type: 'string', enum: ['', 'daily', 'weekdays', 'weekly', 'biweekly', 'monthly'] }, repeatUntil: { type: 'string' }, desc: { type: 'string' }, links: { type: 'array', items: { type: 'string' } }, steps: { type: 'array', items: { type: 'string' } } }, required: ['id'] } },
     { name: 'complete_task', description: '把任务标记完成；如果是重复任务，会按周期自动生成下一条，并清掉今天及以后的自动排期块。', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
     { name: 'add_note', description: '记一条事项；会立刻写进知行台。', inputSchema: { type: 'object', properties: { title: { type: 'string' }, content: { type: 'string' }, due: { type: 'string' }, priority: { type: 'number', enum: [0, 1, 2] } }, required: ['title'] } },
     { name: 'list_notes', description: '列出事项，默认只返回未完成。', inputSchema: { type: 'object', properties: { include_done: { type: 'boolean' }, limit: { type: 'number' } } } },
@@ -160,7 +193,7 @@
   function createTask(a) {
     const title = str(a.title).trim();
     if (!title) throw new Error('title 不能为空');
-    const steps = Array.isArray(a.steps) ? a.steps.map(s => ({ title: str(s).trim(), t: str(s).trim(), done: false })).filter(s => s.title) : [];
+    const steps = normSteps(a.steps, []);
     const repeat = repeatOf(a.repeat);
     const t = DB.addTask({
       title: title,
@@ -173,6 +206,8 @@
       after: str(a.after),
       repeat: repeat,
       repeatUntil: repeat ? dateOf(a.repeatUntil) : '',
+      desc: str(a.desc).trim().slice(0, 2000),
+      links: normLinks(a.links),
       steps: steps
     });
     afterWrite();
@@ -209,18 +244,26 @@
 
   function updateTask(a) {
     const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
     const t = DB.state.tasks.find(x => x.id === id);
     if (!t) throw new Error('找不到任务：' + id);
     const patch = {};
-    ['title', 'due', 'course', 'status', 'prefer', 'after'].forEach(k => { if (a[k] != null) patch[k] = str(a[k]); });
+    if (a.title != null) { const s = str(a.title).trim(); if (!s) throw new Error('title 不能为空'); patch.title = s; }
+    ['due', 'course', 'status', 'prefer', 'after'].forEach(k => { if (a[k] != null) patch[k] = str(a[k]); });
     if (a.dueTime != null) patch.dueTime = time(a.dueTime, '');
     if (a.est != null) patch.est = clamp(num(a.est, t.est), 5, 480);
     if (a.priority != null) patch.priority = priority(a.priority);
     if (a.repeat != null) patch.repeat = repeatOf(a.repeat);
     if (a.repeatUntil != null || patch.repeat === '') patch.repeatUntil = patch.repeat === '' ? '' : dateOf(a.repeatUntil);
+    if (a.desc != null) patch.desc = str(a.desc).trim().slice(0, 2000);
+    if (a.links != null) patch.links = normLinks(a.links);
+    if (a.steps != null) patch.steps = normSteps(a.steps, t.steps || []);
     DB.updateTask(id, patch);
     afterWrite();
-    return taskView(DB.state.tasks.find(x => x.id === id));
+    const now = DB.state.tasks.find(x => x.id === id);
+    const view = taskView(now);
+    view.desc = now.desc || '';
+    return view;
   }
 
   function completeTask(a) {
@@ -483,7 +526,8 @@
     const rows = (typeof DB.countdownList === 'function') ? DB.countdownList() : [];
     const list = (rows || []).map(c => ({
       id: c.id, title: c.title, date: c.date || '', nextDate: c.nextDate || c.date || '',
-      days: c.days == null ? null : c.days, yearly: !!c.yearly, icon: c.icon || '📌', note: c.note || ''
+      days: c.days == null ? null : c.days, yearly: !!c.yearly, lunarYearly: !!c.lunarYearly,
+      icon: c.icon || '📌', note: c.note || ''
     }));
     return { date: U.todayISO(), total: list.length, countdowns: list };
   }
@@ -514,6 +558,152 @@
     return habitView(h, iso);
   }
 
+  /* REST 专用（v5.86，不在 MCP 工具清单里）：改日程、习惯增删改、倒数日增删改、批量操作 */
+  function updateEvent(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const ev = DB.state.events.find(x => x.id === id);
+    if (!ev) throw new Error('找不到日程：' + id);
+    if (ev.auto) throw new Error('这是自动排期生成的日程，不能在接口里直接改；改任务或先关掉自动排期');
+    const patch = {};
+    if (a.title != null) { const s = str(a.title).trim(); if (!s) throw new Error('title 不能为空'); patch.title = s; }
+    if (a.date != null) { const d = dateOf(a.date); if (!d) throw new Error('date 格式要 YYYY-MM-DD'); patch.date = d; }
+    if (a.start != null) { const s = time(a.start, ''); if (!s) throw new Error('start 格式要 HH:MM'); patch.start = s; }
+    if (a.end != null) { const e = time(a.end, ''); if (!e) throw new Error('end 格式要 HH:MM'); patch.end = e; }
+    if (a.place != null) patch.place = str(a.place);
+    if (a.type != null) { const ty = str(a.type).trim(); patch.type = ty || '其他'; }
+    if (a.note != null) patch.note = str(a.note);
+    if (!Object.keys(patch).length) throw new Error('没有要改的字段（title、date、start、end、place、type、note 至少给一个）');
+    DB.updateEvent(id, patch);
+    afterWrite();
+    return eventView(DB.state.events.find(x => x.id === id));
+  }
+
+  function createHabit(a) {
+    const name = str(a.name).trim().slice(0, 20);
+    if (!name) throw new Error('name 不能为空');
+    const h = DB.addHabit({
+      name: name,
+      icon: str(a.icon).trim() || '✅',
+      target: clamp(Math.round(num(a.target, 7)), 1, 7),
+      remind: time(a.remind, '')
+    });
+    afterWrite();
+    return habitView(h, U.todayISO());
+  }
+
+  function updateHabit(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const h = (DB.state.habits || []).find(x => x.id === id);
+    if (!h) throw new Error('找不到习惯：' + id);
+    const patch = {};
+    if (a.name != null) { const s = str(a.name).trim().slice(0, 20); if (!s) throw new Error('name 不能为空'); patch.name = s; }
+    if (a.icon != null) patch.icon = str(a.icon).trim() || '✅';
+    if (a.target != null) patch.target = clamp(Math.round(num(a.target, Number(h.target) || 7)), 1, 7);
+    if (a.remind != null) patch.remind = time(a.remind, '');
+    if (!Object.keys(patch).length) throw new Error('没有要改的字段（name、icon、target、remind 至少给一个）');
+    DB.updateHabit(id, patch);
+    afterWrite();
+    return habitView(DB.state.habits.find(x => x.id === id), U.todayISO());
+  }
+
+  function deleteHabit(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const h = (DB.state.habits || []).find(x => x.id === id);
+    if (!h) throw new Error('找不到习惯：' + id);
+    DB.deleteHabit(id);
+    afterWrite();
+    return { id: id, name: h.name, deleted: true };
+  }
+
+  function countdownView(c) {
+    const n = (typeof DB.countdownNext === 'function') ? DB.countdownNext(c) : { date: c.date || '', days: null };
+    return {
+      id: c.id, title: c.title, date: c.date || '', nextDate: (n && n.date) || c.date || '',
+      days: (n && n.days != null) ? n.days : null, yearly: !!c.yearly, lunarYearly: !!c.lunarYearly,
+      icon: c.icon || '📌', note: c.note || ''
+    };
+  }
+
+  function createCountdown(a) {
+    const title = str(a.title).trim();
+    if (!title) throw new Error('title 不能为空');
+    let date = U.todayISO();
+    if (a.date != null && str(a.date).trim() !== '') {
+      const d = dateOf(a.date);
+      if (!d) throw new Error('date 格式要 YYYY-MM-DD');
+      date = d;
+    }
+    const c = DB.addCountdown({
+      title: title.slice(0, 40), date: date, icon: str(a.icon).trim() || '📌',
+      note: str(a.note).slice(0, 200), yearly: boolOf(a.yearly, false), lunarYearly: boolOf(a.lunarYearly, false)
+    });
+    afterWrite();
+    return countdownView(c);
+  }
+
+  function updateCountdown(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const c = (DB.state.countdowns || []).find(x => x.id === id);
+    if (!c) throw new Error('找不到倒数日：' + id);
+    const patch = {};
+    if (a.title != null) { const s = str(a.title).trim(); if (!s) throw new Error('title 不能为空'); patch.title = s.slice(0, 40); }
+    if (a.date != null) { const d = dateOf(a.date); if (!d) throw new Error('date 格式要 YYYY-MM-DD'); patch.date = d; }
+    if (a.icon != null) patch.icon = str(a.icon).trim() || '📌';
+    if (a.note != null) patch.note = str(a.note).slice(0, 200);
+    if (a.yearly != null) patch.yearly = boolOf(a.yearly, false);
+    if (a.lunarYearly != null) patch.lunarYearly = boolOf(a.lunarYearly, false);
+    if (!Object.keys(patch).length) throw new Error('没有要改的字段（title、date、icon、note、yearly、lunarYearly 至少给一个）');
+    DB.updateCountdown(id, patch);
+    afterWrite();
+    return countdownView(DB.state.countdowns.find(x => x.id === id));
+  }
+
+  function deleteCountdown(a) {
+    const id = str(a.id).trim();
+    if (!id) throw new Error('id 不能为空');
+    const c = (DB.state.countdowns || []).find(x => x.id === id);
+    if (!c) throw new Error('找不到倒数日：' + id);
+    DB.deleteCountdown(id);
+    afterWrite();
+    return { id: id, title: c.title, deleted: true };
+  }
+
+  /* 批量：一条请求里完成 / 删除 / 改多条；单条失败不影响其它条，逐条返回结果和失败原因 */
+  function batch(a) {
+    const resource = str(a.resource).trim().toLowerCase();
+    const op = str(a.op).trim().toLowerCase();
+    if (resource !== 'tasks' && resource !== 'events' && resource !== 'notes' && resource !== 'habits' && resource !== 'countdowns') {
+      throw new Error('resource 只能是 tasks / events / notes / habits / countdowns');
+    }
+    if (op !== 'complete' && op !== 'delete' && op !== 'update') throw new Error('op 只能是 complete / delete / update');
+    if (op === 'complete' && resource !== 'tasks') throw new Error('complete 只支持 tasks；其它资源用 update 改字段');
+    const ids = Array.isArray(a.ids) ? a.ids.map(x => str(x).trim()).filter(Boolean) : [];
+    if (!ids.length) throw new Error('ids 不能为空（最多 100 个）');
+    if (ids.length > 100) throw new Error('一次最多 100 个 id');
+    const patch = (a.patch && typeof a.patch === 'object' && !Array.isArray(a.patch)) ? a.patch : null;
+    if (op === 'update' && (!patch || !Object.keys(patch).length)) throw new Error('update 要带 patch（要改的字段）');
+    const items = [], failed = [];
+    ids.forEach(id => {
+      try {
+        const args = Object.assign({}, patch || {}, { id: id });
+        let r;
+        if (resource === 'tasks') r = op === 'complete' ? completeTask({ id: id }) : op === 'delete' ? deleteTask({ id: id }) : updateTask(args);
+        else if (resource === 'events') r = op === 'delete' ? deleteEvent({ id: id }) : updateEvent(args);
+        else if (resource === 'notes') r = op === 'delete' ? deleteNote({ id: id }) : updateNote(args);
+        else if (resource === 'habits') r = op === 'delete' ? deleteHabit({ id: id }) : updateHabit(args);
+        else r = op === 'delete' ? deleteCountdown({ id: id }) : updateCountdown(args);
+        items.push(r);
+      } catch (e) {
+        failed.push({ id: id, error: String(e && e.message ? e.message : e) });
+      }
+    });
+    return { resource: resource, op: op, total: ids.length, succeeded: items.length, failed: failed, items: items };
+  }
+
   const handlers = {
     get_today: getToday,
     list_tasks: listTasks,
@@ -538,7 +728,15 @@
     delete_note: deleteNote,
     list_countdowns: listCountdowns,
     money_month: moneyMonth,
-    uncheck_habit: uncheckHabit
+    uncheck_habit: uncheckHabit,
+    update_event: updateEvent,
+    create_habit: createHabit,
+    update_habit: updateHabit,
+    delete_habit: deleteHabit,
+    create_countdown: createCountdown,
+    update_countdown: updateCountdown,
+    delete_countdown: deleteCountdown,
+    batch: batch
   };
 
   function callSync(name, args) {

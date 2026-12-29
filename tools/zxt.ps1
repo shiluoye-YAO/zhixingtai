@@ -1,4 +1,4 @@
-﻿# 知行台命令行 zxt —— 在终端里直接用知行台（v5.85 起）
+﻿# 知行台命令行 zxt —— 在终端里直接用知行台（v5.85 起，v5.86 扩充）
 # 走的是桌面版内置的本地 REST API（只监听 127.0.0.1），和界面、MCP、AI 用的是同一份数据、同一个令牌。
 # 地址和令牌自动从 %LOCALAPPDATA%\Zhixingtai\mcp-url.txt 读（知行台启动时写入，换端口不用改），
 # 也可以用环境变量 ZXT_URL 覆盖（形如 http://127.0.0.1:8787/mcp?t=<令牌>）。
@@ -25,7 +25,9 @@ function Show-Help {
 读：
   today                                    今天总览（日程 / 未完成任务 / 事项 / 习惯 / 今日收支）
   week                                     未来 7 天总览
-  ls [--status open|todo|doing|done|all] [--course 课程] [--due-before 日期] [--limit N]
+  ls [--status open|todo|doing|done|all] [--course 课程] [--due-before 日期] [--due-after 日期]
+     [--priority 高|中|低] [--overdue] [--due-within 天数] [--no-due] [--q 关键词]
+     [--sort due|priority|est|title] [--limit N]
                                            列任务（默认 open：所有未完成的；todo 只看还没开始的）
   events [--from 日期] [--to 日期]          列日程（重复日程逐日展开，最多 61 天）
   notes [--all] [--limit N]                列事项（--all 才带已完成的）
@@ -40,25 +42,42 @@ function Show-Help {
   api [方法] <路径> [JSON|@文件|-]          直接调 REST，例如：zxt api GET /tasks?status=todo
                                            带请求体时 JSON 里的引号容易被终端吃掉，推荐写进文件：zxt api POST /notes @body.json
                                            （也可用 - 表示从标准输入读）
+  completion                               看 PowerShell 补全怎么装、怎么开
 
 写：
-  add <标题> [--due 日期] [--at HH:MM] [--est 分钟] [--priority 0|1|2] [--course 课程]
+  add <标题> [--due 日期] [--at HH:MM] [--est 分钟] [--priority 高|中|低] [--course 课程]
       [--repeat daily|weekdays|weekly|biweekly|monthly] [--until 日期] [--after 依赖任务id] [--prefer 偏好]
-                                           新建任务（打印新任务 id）
-  done <任务id>                            完成任务（重复任务会自动生成下一条）
-  rm <任务id>                              删除任务（进回收站，可在知行台里恢复）
+      [--desc 备注] [--steps "第一步;第二步"] [--links "https://…;https://…"]
+                                           新建任务（打印新任务 id；--steps / --links 用分号隔开）
+  edit <任务id> [--title 标题] [--due 日期] [--at HH:MM] [--est 分钟] [--priority 高|中|低] [--course 课程]
+      [--status todo|doing|done] [--repeat …] [--until 日期] [--desc 备注] [--steps "…;…"] [--links "…;…"]
+                                           改任务（只改传进来的字段；--steps 是整组替换）
+  done <任务id> [更多id…]                   完成任务（重复任务会自动生成下一条；给多个 id 走批量）
+  rm <任务id> [更多id…]                     删除任务（进回收站，可在知行台里恢复；给多个 id 走批量）
   event <标题> [--date 日期] [--start HH:MM] [--end HH:MM] [--place 地点] [--type 类型] [--note 备注]
                                            新建日程
-  note <标题> [--content 内容] [--due 日期] [--priority 0|1|2]
+  ev ls|add|edit|rm …                       日程全套：ev ls [--from] [--to]；ev add 标题 …；
+                                           ev edit <id> [--title] [--date] [--start] [--end] [--place] [--type] [--note]；
+                                           ev rm <id>
+  note <标题> [--content 内容] [--due 日期] [--priority 高|中|低]
                                            新建事项
+  habit [ls]                                列习惯
+  habit add <名称> [--icon 图标] [--target 1-7] [--remind HH:MM]      新建习惯
+  habit edit <id> [--name 名称] [--icon 图标] [--target 1-7] [--remind HH:MM]   改习惯
+  habit rm <id>                             删除习惯（打卡记录一起进回收站）
   check <习惯id> [--date 日期]              给习惯打卡（默认今天）
   uncheck <习惯id> [--date 日期]            取消打卡
+  cd [ls]                                   列倒数日
+  cd add <名称> [--date 日期] [--icon 图标] [--note 备注] [--yearly] [--lunar]   新建倒数日
+  cd edit <id> [--title 名称] [--date 日期] [--icon 图标] [--note 备注] [--yearly 0|1] [--lunar 0|1]   改倒数日
+  cd rm <id>                                删除倒数日
   pay <金额> [--cat 分类] [--note 备注] [--date 日期]     记一笔支出
   earn <金额> [--cat 分类] [--note 备注] [--date 日期]    记一笔收入
 
   help                                     这份帮助
 
-日期写 2026-12-31 这种；任务 / 习惯 / 事项的 id 在 today、ls、habits 的输出里方括号内。
+日期写 2026-12-31 这种；任务 / 习惯 / 事项 / 日程 / 倒数日的 id 在 today、ls、habits、events、countdowns 的输出里方括号内。
+优先级写 高 / 中 / 低 或 0 / 1 / 2（0 最高）。
 '@
 }
 
@@ -144,7 +163,7 @@ function Parse-Argv($tokens) {
       $name = ($Matches[1].ToLowerInvariant()) -replace '-', '_'
       $val = $Matches[2]
       if ($null -ne $val -and "$val" -ne '') { $script:opt[$name] = [string]$val; $i += 1 }
-      elseif ($i + 1 -lt $tokens.Count) { $script:opt[$name] = [string]$tokens[$i + 1]; $i += 2 }
+      elseif ($i + 1 -lt $tokens.Count -and -not ([string]$tokens[$i + 1] -match '^--?[A-Za-z]')) { $script:opt[$name] = [string]$tokens[$i + 1]; $i += 2 }
       else { $script:opt[$name] = '1'; $i += 1 }
     }
     else {
@@ -169,6 +188,25 @@ function Pri([int]$p) {
   if ($p -eq 0) { return '高' }
   if ($p -eq 2) { return '低' }
   return '中'
+}
+function Parse-Pri([string]$v) {
+  $s = ([string]$v).Trim().ToLowerInvariant()
+  if ($s -eq '0' -or $s -eq '高' -or $s -eq 'high' -or $s -eq 'h') { return 0 }
+  if ($s -eq '2' -or $s -eq '低' -or $s -eq 'low' -or $s -eq 'l') { return 2 }
+  if ($s -eq '1' -or $s -eq '中' -or $s -eq 'mid' -or $s -eq 'medium' -or $s -eq 'm') { return 1 }
+  throw ('优先级要写 高 / 中 / 低 或 0 / 1 / 2：' + $v)
+}
+function DayText($d) {
+  if ($null -eq $d) { return '—' }
+  $n = [int]$d
+  if ($n -gt 0) { return ('还有 ' + $n + ' 天') }
+  if ($n -eq 0) { return '就是今天' }
+  return ('已过 ' + [math]::Abs($n) + ' 天')
+}
+function Rest-Ids {
+  $ids = @()
+  for ($i = 0; $i -lt $script:pos.Count; $i++) { $s = [string]$script:pos[$i]; if ($s) { $ids += $s } }
+  return ,$ids
 }
 
 function Write-TaskLine($t) {
@@ -250,17 +288,62 @@ function Cmd-Ls {
   $queryStatus = $status
   $isOpen = $false
   if ($status -eq 'open' -or $status -eq 'undone' -or $status -eq '未完成') { $queryStatus = 'all'; $isOpen = $true }
-  $q = '?status=' + (Q $queryStatus)
   $course = Opt 'course' ''
-  if ($course) { $q += '&course=' + (Q $course) }
   $db = Opt 'due_before' ''
-  if ($db) { $q += '&due_before=' + (Q $db) }
-  $limit = Opt 'limit' ''
-  if ($limit) { $q += '&limit=' + (Q $limit) }
-  $r = Invoke-Zxt 'GET' ('/tasks' + $q)
+  $da = Opt 'due_after' ''
+  $limitText = Opt 'limit' ''
+  $priText = Opt 'priority' ''
+  $dw = Opt 'due_within' ''
+  $qText = Opt 'q' ''
+  if (-not $qText) { $qText = Opt 'keyword' '' }
+  $sortBy = (Opt 'sort' '').ToLowerInvariant()
+  $hasClientFilter = $false
+  if ($priText -or $da -or $dw -or $qText -or $sortBy -or (Has-Opt 'overdue') -or (Has-Opt 'no_due')) { $hasClientFilter = $true }
+
+  $query = '?status=' + (Q $queryStatus)
+  if ($course) { $query += '&course=' + (Q $course) }
+  if ($db) { $query += '&due_before=' + (Q $db) }
+  if ($limitText) { $query += '&limit=' + (Q $limitText) }
+  elseif ($hasClientFilter) { $query += '&limit=200' }
+  $r = Invoke-Zxt 'GET' ('/tasks' + $query)
   $rows = @($r.tasks)
   if ($isOpen) { $rows = @($rows | Where-Object { $_.status -ne 'done' }) }
-  Write-Output ("任务 " + $rows.Count + " 条（status=" + $status + "）")
+
+  $notes = @()
+  if ($priText) {
+    $want = Parse-Pri $priText
+    $rows = @($rows | Where-Object { [int]$_.priority -eq $want })
+    $notes += ('优先级 ' + (Pri $want))
+  }
+  if ($da) { $rows = @($rows | Where-Object { $_.due -and [string]$_.due -ge $da }); $notes += ('截止不早于 ' + $da) }
+  if ($dw) {
+    $n = 0
+    if (-not [int]::TryParse([string]$dw, [ref]$n)) { throw ('--due-within 要写天数：' + $dw) }
+    $today0 = Get-Date -Format 'yyyy-MM-dd'
+    $until0 = (Get-Date).Date.AddDays($n).ToString('yyyy-MM-dd')
+    $rows = @($rows | Where-Object { $_.due -and [string]$_.due -ge $today0 -and [string]$_.due -le $until0 })
+    $notes += ($n.ToString() + ' 天内到期')
+  }
+  if (Has-Opt 'overdue') {
+    $today1 = Get-Date -Format 'yyyy-MM-dd'
+    $rows = @($rows | Where-Object { $_.due -and [string]$_.due -lt $today1 })
+    $notes += '已逾期'
+  }
+  if (Has-Opt 'no_due') { $rows = @($rows | Where-Object { -not $_.due }); $notes += '没设截止' }
+  if ($qText) {
+    $needle = $qText.ToLowerInvariant()
+    $rows = @($rows | Where-Object { (([string]$_.title + ' ' + [string]$_.course).ToLowerInvariant()).IndexOf($needle) -ge 0 })
+    $notes += ('含「' + $qText + '」')
+  }
+  if ($sortBy -eq 'priority') { $rows = @($rows | Sort-Object -Property @{ Expression = { [int]$_.priority } }, @{ Expression = { [string]$_.due } }) }
+  elseif ($sortBy -eq 'est') { $rows = @($rows | Sort-Object -Property @{ Expression = { [int]$_.est } }) }
+  elseif ($sortBy -eq 'title') { $rows = @($rows | Sort-Object -Property @{ Expression = { [string]$_.title } }) }
+  elseif ($sortBy -and $sortBy -ne 'due') { throw ('--sort 只能是 due / priority / est / title：' + $sortBy) }
+
+  $head = 'status=' + $status
+  if ($notes.Count -gt 0) { $head += '，' + ($notes -join '，') }
+  if ($sortBy) { $head += '，按 ' + $sortBy + ' 排' }
+  Write-Output ("任务 " + $rows.Count + " 条（" + $head + "）")
   foreach ($t in $rows) { Write-TaskLine $t }
   if ($rows.Count -eq 0) { Write-Output '  （没有符合条件的任务）' }
 }
@@ -480,36 +563,104 @@ function Cmd-Add {
   if (Has-Opt 'due') { $body['due'] = Opt 'due' '' }
   if (Has-Opt 'at') { $body['dueTime'] = Opt 'at' '' }
   if (Has-Opt 'est') { $body['est'] = [int](Opt 'est' '30') }
-  if (Has-Opt 'priority') { $body['priority'] = [int](Opt 'priority' '1') }
+  if (Has-Opt 'priority') { $body['priority'] = Parse-Pri (Opt 'priority' '1') }
   if (Has-Opt 'course') { $body['course'] = Opt 'course' '' }
   if (Has-Opt 'repeat') { $body['repeat'] = Opt 'repeat' '' }
   if (Has-Opt 'until') { $body['repeatUntil'] = Opt 'until' '' }
   if (Has-Opt 'after') { $body['after'] = Opt 'after' '' }
   if (Has-Opt 'prefer') { $body['prefer'] = Opt 'prefer' '' }
+  if (Has-Opt 'desc') { $body['desc'] = Opt 'desc' '' }
+  if (Has-Opt 'steps') {
+    $steps = @()
+    foreach ($s in ((Opt 'steps' '') -split '[;；\r\n]+')) { $t = $s.Trim(); if ($t) { $steps += @{ title = $t } } }
+    $body['steps'] = $steps
+  }
+  if (Has-Opt 'links') {
+    $links = @()
+    foreach ($s in ((Opt 'links' '') -split '[;；\r\n]+')) { $t = $s.Trim(); if ($t) { $links += $t } }
+    $body['links'] = $links
+  }
   $r = Invoke-Zxt 'POST' '/tasks' $body
   $due = '无截止'
   if ($r.due) { $due = '截止 ' + $r.due }
   Write-Output ("已新建任务 [" + $r.id + "] " + $r.title + "  |  " + $r.course + "  |  " + $due + "  |  " + $r.est + " 分  |  优先级 " + (Pri ([int]$r.priority)))
 }
 
-function Cmd-Done {
+function Cmd-Edit {
   $id = Arg 0
-  if (-not $id) { throw '缺任务 id：zxt done tk_xxx（id 在 ls / today 的输出里）' }
-  $r = Invoke-Zxt 'POST' ('/tasks/' + (Q $id) + '/complete') $null
-  Write-Output ("已完成 [" + $r.id + "] " + $r.title)
-  if ($r.next) { Write-Output ("重复任务已生成下一条 [" + $r.next.id + "] " + $r.next.title + "，截止 " + $r.next.due) }
-  if ($r.repeatStopped) { Write-Output $r.repeatStopped }
+  if (-not $id) { throw '缺任务 id：zxt edit tk_xxx --due 2027-01-02 --est 45' }
+  $body = @{}
+  if (Has-Opt 'title') { $body['title'] = Opt 'title' '' }
+  if (Has-Opt 'due') { $body['due'] = Opt 'due' '' }
+  if (Has-Opt 'at') { $body['dueTime'] = Opt 'at' '' }
+  if (Has-Opt 'est') { $body['est'] = [int](Opt 'est' '30') }
+  if (Has-Opt 'priority') { $body['priority'] = Parse-Pri (Opt 'priority' '1') }
+  if (Has-Opt 'course') { $body['course'] = Opt 'course' '' }
+  if (Has-Opt 'status') { $body['status'] = Opt 'status' '' }
+  if (Has-Opt 'repeat') { $body['repeat'] = Opt 'repeat' '' }
+  if (Has-Opt 'until') { $body['repeatUntil'] = Opt 'until' '' }
+  if (Has-Opt 'after') { $body['after'] = Opt 'after' '' }
+  if (Has-Opt 'prefer') { $body['prefer'] = Opt 'prefer' '' }
+  if (Has-Opt 'desc') { $body['desc'] = Opt 'desc' '' }
+  if (Has-Opt 'steps') {
+    $steps = @()
+    foreach ($s in ((Opt 'steps' '') -split '[;；\r\n]+')) { $t = $s.Trim(); if ($t) { $steps += @{ title = $t } } }
+    $body['steps'] = $steps
+  }
+  if (Has-Opt 'links') {
+    $links = @()
+    foreach ($s in ((Opt 'links' '') -split '[;；\r\n]+')) { $t = $s.Trim(); if ($t) { $links += $t } }
+    $body['links'] = $links
+  }
+  if ($body.Count -eq 0) { throw '没有要改的字段：zxt edit tk_xxx --due 2027-01-02 [--est 45] [--priority 高] [--course 课程] [--status todo|doing|done] [--desc 备注] [--steps "第一步;第二步"] [--links "https://…"]' }
+  $r = Invoke-Zxt 'PATCH' ('/tasks/' + (Q $id)) $body
+  $due = '无截止'
+  if ($r.due) { $due = '截止 ' + $r.due }
+  Write-Output ("已修改任务 [" + $r.id + "] " + $r.title + "  |  " + $r.course + "  |  " + $due + "  |  " + $r.est + " 分  |  优先级 " + (Pri ([int]$r.priority)) + "  |  " + $r.status)
+  $st = @($r.steps | ForEach-Object { $_.title })
+  if ($st.Count -gt 0) { Write-Output ("  步骤 " + $st.Count + " 步：" + ($st -join ' / ')) }
+  $lk = @($r.links)
+  if ($lk.Count -gt 0) { Write-Output ("  相关链接 " + $lk.Count + " 条：" + ($lk -join '  ')) }
+}
+
+function Cmd-Done {
+  $ids = Rest-Ids
+  if ($ids.Count -eq 0) { throw '缺任务 id：zxt done tk_xxx（可一次给多个：zxt done tk_1 tk_2）' }
+  if ($ids.Count -eq 1) {
+    $r = Invoke-Zxt 'POST' ('/tasks/' + (Q $ids[0]) + '/complete') $null
+    Write-Output ("已完成 [" + $r.id + "] " + $r.title)
+    if ($r.next) { Write-Output ("重复任务已生成下一条 [" + $r.next.id + "] " + $r.next.title + "，截止 " + $r.next.due) }
+    if ($r.repeatStopped) { Write-Output $r.repeatStopped }
+    return
+  }
+  $r = Invoke-Zxt 'POST' '/batch' @{ resource = 'tasks'; op = 'complete'; ids = $ids }
+  foreach ($it in @($r.items)) {
+    Write-Output ("已完成 [" + $it.id + "] " + $it.title)
+    if ($it.next) { Write-Output ("  重复任务已生成下一条 [" + $it.next.id + "] " + $it.next.title + "，截止 " + $it.next.due) }
+    if ($it.repeatStopped) { Write-Output ("  " + $it.repeatStopped) }
+  }
+  foreach ($f in @($r.failed)) { Write-Output ("  [没成] " + $f.id + "：" + $f.error) }
+  Write-Output ("批量完成：" + $r.succeeded + " / " + $r.total + " 条成功")
+  if (@($r.failed).Count -gt 0) { exit 1 }
 }
 
 function Cmd-Rm {
-  $id = Arg 0
-  if (-not $id) { throw '缺任务 id：zxt rm tk_xxx' }
-  $r = Invoke-Zxt 'DELETE' ('/tasks/' + (Q $id)) $null
-  Write-Output ("已删除任务 [" + $r.id + "] " + $r.title + "（进回收站，可在知行台里恢复）")
+  $ids = Rest-Ids
+  if ($ids.Count -eq 0) { throw '缺任务 id：zxt rm tk_xxx（可一次给多个：zxt rm tk_1 tk_2）' }
+  if ($ids.Count -eq 1) {
+    $r = Invoke-Zxt 'DELETE' ('/tasks/' + (Q $ids[0])) $null
+    Write-Output ("已删除任务 [" + $r.id + "] " + $r.title + "（进回收站，可在知行台里恢复）")
+    return
+  }
+  $r = Invoke-Zxt 'POST' '/batch' @{ resource = 'tasks'; op = 'delete'; ids = $ids }
+  foreach ($it in @($r.items)) { Write-Output ("已删除任务 [" + $it.id + "] " + $it.title) }
+  foreach ($f in @($r.failed)) { Write-Output ("  [没成] " + $f.id + "：" + $f.error) }
+  Write-Output ("批量删除：" + $r.succeeded + " / " + $r.total + " 条成功")
+  if (@($r.failed).Count -gt 0) { exit 1 }
 }
 
-function Cmd-Event {
-  $title = Arg 0
+function Cmd-EventAdd([int]$titleIndex) {
+  $title = Arg $titleIndex
   if (-not $title) { throw '缺标题：zxt event 组会 --date 2026-12-30 --start 14:00 --end 16:00' }
   $body = @{ title = $title }
   if (Has-Opt 'date') { $body['date'] = Opt 'date' '' }
@@ -523,6 +674,39 @@ function Cmd-Event {
   if ($r.place) { $pl = '  @' + $r.place }
   Write-Output ("已新建日程 [" + $r.id + "] " + $r.date + " " + $r.start + "-" + $r.end + " " + $r.title + $pl)
 }
+function Cmd-Event { Cmd-EventAdd 0 }
+
+function Cmd-Ev {
+  $sub = (Arg 0).ToLowerInvariant()
+  if (-not $sub -or $sub -eq 'ls' -or $sub -eq 'list') { Cmd-Events; return }
+  if ($sub -eq 'add' -or $sub -eq 'new') { Cmd-EventAdd 1; return }
+  if ($sub -eq 'edit' -or $sub -eq 'set') {
+    $id = Arg 1
+    if (-not $id) { throw '缺日程 id：zxt ev edit ev_xxx --start 15:00' }
+    $body = @{}
+    if (Has-Opt 'title') { $body['title'] = Opt 'title' '' }
+    if (Has-Opt 'date') { $body['date'] = Opt 'date' '' }
+    if (Has-Opt 'start') { $body['start'] = Opt 'start' '' }
+    if (Has-Opt 'end') { $body['end'] = Opt 'end' '' }
+    if (Has-Opt 'place') { $body['place'] = Opt 'place' '' }
+    if (Has-Opt 'type') { $body['type'] = Opt 'type' '' }
+    if (Has-Opt 'note') { $body['note'] = Opt 'note' '' }
+    if ($body.Count -eq 0) { throw '没有要改的字段：zxt ev edit ev_xxx --start 15:00 [--end 16:00] [--title 标题] [--date 日期] [--place 地点] [--type 类型] [--note 备注]' }
+    $r = Invoke-Zxt 'PATCH' ('/events/' + (Q $id)) $body
+    $pl = ''
+    if ($r.place) { $pl = '  @' + $r.place }
+    Write-Output ("已修改日程 [" + $r.id + "] " + $r.date + " " + $r.start + "-" + $r.end + " " + $r.title + $pl)
+    return
+  }
+  if ($sub -eq 'rm' -or $sub -eq 'del' -or $sub -eq 'delete') {
+    $id = Arg 1
+    if (-not $id) { throw '缺日程 id：zxt ev rm ev_xxx' }
+    $r = Invoke-Zxt 'DELETE' ('/events/' + (Q $id)) $null
+    Write-Output ("已删除日程 [" + $r.id + "] " + $r.title + "（进回收站，可在知行台里恢复）")
+    return
+  }
+  throw ('ev 的子命令只有 ls / add / edit / rm：' + $sub)
+}
 
 function Cmd-Note {
   $title = Arg 0
@@ -530,7 +714,7 @@ function Cmd-Note {
   $body = @{ title = $title }
   if (Has-Opt 'content') { $body['content'] = Opt 'content' '' }
   if (Has-Opt 'due') { $body['due'] = Opt 'due' '' }
-  if (Has-Opt 'priority') { $body['priority'] = [int](Opt 'priority' '1') }
+  if (Has-Opt 'priority') { $body['priority'] = Parse-Pri (Opt 'priority' '1') }
   $r = Invoke-Zxt 'POST' '/notes' $body
   $due = ''
   if ($r.due) { $due = '，截止 ' + $r.due }
@@ -574,6 +758,107 @@ function Cmd-MoneyAdd([string]$type) {
   Write-Output ("已记" + $label + " " + (Money ([double]$r.amount)) + " 元（" + $r.category + "，id " + $r.id + "）")
 }
 
+function Cmd-Habit {
+  $sub = (Arg 0).ToLowerInvariant()
+  if (-not $sub -or $sub -eq 'ls' -or $sub -eq 'list') { Cmd-Habits; return }
+  if ($sub -eq 'add' -or $sub -eq 'new') {
+    $name = Arg 1
+    if (-not $name) { throw '缺习惯名称：zxt habit add 早起 --target 5 --remind 07:00' }
+    $body = @{ name = $name }
+    if (Has-Opt 'icon') { $body['icon'] = Opt 'icon' '' }
+    if (Has-Opt 'target') { $body['target'] = [int](Opt 'target' '7') }
+    if (Has-Opt 'remind') { $body['remind'] = Opt 'remind' '' }
+    $r = Invoke-Zxt 'POST' '/habits' $body
+    $rm = ''
+    if ($r.remind) { $rm = '，提醒 ' + $r.remind }
+    Write-Output ("已新建习惯 [" + $r.id + "] " + $r.icon + " " + $r.name + "，目标 " + $r.target + " 天/周" + $rm)
+    return
+  }
+  if ($sub -eq 'edit' -or $sub -eq 'set') {
+    $id = Arg 1
+    if (-not $id) { throw '缺习惯 id：zxt habit edit hb_xxx --name 早睡 --target 6' }
+    $body = @{}
+    if (Has-Opt 'name') { $body['name'] = Opt 'name' '' }
+    if (Has-Opt 'icon') { $body['icon'] = Opt 'icon' '' }
+    if (Has-Opt 'target') { $body['target'] = [int](Opt 'target' '7') }
+    if (Has-Opt 'remind') { $body['remind'] = Opt 'remind' '' }
+    if ($body.Count -eq 0) { throw '没有要改的字段：zxt habit edit hb_xxx [--name 名称] [--icon 图标] [--target 1-7] [--remind HH:MM]' }
+    $r = Invoke-Zxt 'PATCH' ('/habits/' + (Q $id)) $body
+    $rm = ''
+    if ($r.remind) { $rm = '，提醒 ' + $r.remind }
+    Write-Output ("已修改习惯 [" + $r.id + "] " + $r.icon + " " + $r.name + "，目标 " + $r.target + " 天/周" + $rm)
+    return
+  }
+  if ($sub -eq 'rm' -or $sub -eq 'del' -or $sub -eq 'delete') {
+    $id = Arg 1
+    if (-not $id) { throw '缺习惯 id：zxt habit rm hb_xxx' }
+    $r = Invoke-Zxt 'DELETE' ('/habits/' + (Q $id)) $null
+    Write-Output ("已删除习惯 [" + $r.id + "] " + $r.name + "（打卡记录一起进回收站，可在知行台里恢复）")
+    return
+  }
+  throw ('habit 的子命令只有 ls / add / edit / rm：' + $sub)
+}
+
+function Cmd-Cd {
+  $sub = (Arg 0).ToLowerInvariant()
+  if (-not $sub -or $sub -eq 'ls' -or $sub -eq 'list') { Cmd-Countdowns; return }
+  if ($sub -eq 'add' -or $sub -eq 'new') {
+    $title = Arg 1
+    if (-not $title) { throw '缺倒数日名称：zxt cd add 考研初试 --date 2027-12-20' }
+    $body = @{ title = $title }
+    if (Has-Opt 'date') { $body['date'] = Opt 'date' '' }
+    if (Has-Opt 'icon') { $body['icon'] = Opt 'icon' '' }
+    if (Has-Opt 'note') { $body['note'] = Opt 'note' '' }
+    if (Has-Opt 'yearly') { $body['yearly'] = Opt 'yearly' '1' }
+    if (Has-Opt 'lunar') { $body['lunarYearly'] = Opt 'lunar' '1' }
+    $r = Invoke-Zxt 'POST' '/countdowns' $body
+    Write-Output ("已新建倒数日 [" + $r.id + "] " + $r.icon + " " + $r.title + "  " + $r.date + "（" + (DayText $r.days) + "）")
+    return
+  }
+  if ($sub -eq 'edit' -or $sub -eq 'set') {
+    $id = Arg 1
+    if (-not $id) { throw '缺倒数日 id：zxt cd edit cd_xxx --date 2027-01-12' }
+    $body = @{}
+    if (Has-Opt 'title') { $body['title'] = Opt 'title' '' }
+    if (Has-Opt 'date') { $body['date'] = Opt 'date' '' }
+    if (Has-Opt 'icon') { $body['icon'] = Opt 'icon' '' }
+    if (Has-Opt 'note') { $body['note'] = Opt 'note' '' }
+    if (Has-Opt 'yearly') { $body['yearly'] = Opt 'yearly' '1' }
+    if (Has-Opt 'lunar') { $body['lunarYearly'] = Opt 'lunar' '1' }
+    if ($body.Count -eq 0) { throw '没有要改的字段：zxt cd edit cd_xxx [--title 名称] [--date 日期] [--icon 图标] [--note 备注] [--yearly 0|1] [--lunar 0|1]' }
+    $r = Invoke-Zxt 'PATCH' ('/countdowns/' + (Q $id)) $body
+    Write-Output ("已修改倒数日 [" + $r.id + "] " + $r.icon + " " + $r.title + "  " + $r.date + "（" + (DayText $r.days) + "）")
+    return
+  }
+  if ($sub -eq 'rm' -or $sub -eq 'del' -or $sub -eq 'delete') {
+    $id = Arg 1
+    if (-not $id) { throw '缺倒数日 id：zxt cd rm cd_xxx' }
+    $r = Invoke-Zxt 'DELETE' ('/countdowns/' + (Q $id)) $null
+    Write-Output ("已删除倒数日 [" + $r.id + "] " + $r.title + "（进回收站，可在知行台里恢复）")
+    return
+  }
+  throw ('cd 的子命令只有 add / edit / rm（不带就是列出）：' + $sub)
+}
+
+function Cmd-Completion {
+  $cands = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\Zhixingtai\tools\zxt-completion.ps1'),
+    (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\zxt-completion.ps1')
+  )
+  $found = $null
+  foreach ($p in $cands) { if ($p -and (Test-Path -LiteralPath $p)) { $found = $p; break } }
+  Write-Output 'zxt 的 PowerShell 参数补全：'
+  Write-Output '  tools\publish.ps1 发布时会把补全脚本复制到安装目录，并在 $PROFILE 里加一段受保护的 dot-source，新开终端就能用 Tab 补全。'
+  if ($found) {
+    Write-Output ('  补全脚本：' + $found)
+    Write-Output '  想在当前窗口立刻启用（或没走发布脚本时手动装）：'
+    Write-Output ('    . "' + $found + '"')
+  }
+  else { Write-Output '  没找到 zxt-completion.ps1：运行一次 tools\publish.ps1 会带到安装目录。' }
+  Write-Output '  能补：子命令、各命令的 --参数、--status / --priority / --scope / --repeat / --sort / --type 的取值、日期参数给今天和明天。'
+  Write-Output '  不想用：删掉 $PROFILE 里 # >>> zxt 命令补全 到 # <<< zxt 命令补全 那几行即可。'
+}
+
 # ---------------- 入口 ----------------
 
 $argv = @($args)
@@ -596,15 +881,18 @@ try {
     'ls' { Cmd-Ls }
     'list' { Cmd-Ls }
     'add' { Cmd-Add }
+    'edit' { Cmd-Edit }
     'done' { Cmd-Done }
     'rm' { Cmd-Rm }
     'del' { Cmd-Rm }
     'search' { Cmd-Search }
     'events' { Cmd-Events }
     'event' { Cmd-Event }
+    'ev' { Cmd-Ev }
     'notes' { Cmd-Notes }
     'note' { Cmd-Note }
     'habits' { Cmd-Habits }
+    'habit' { Cmd-Habit }
     'check' { Cmd-Check $false }
     'uncheck' { Cmd-Check $true }
     'money' { Cmd-Money }
@@ -612,9 +900,11 @@ try {
     'spend' { Cmd-MoneyAdd 'out' }
     'earn' { Cmd-MoneyAdd 'in' }
     'countdowns' { Cmd-Countdowns }
+    'cd' { Cmd-Cd }
     'plan' { Cmd-Plan }
     'stats' { Cmd-Stats }
     'api' { Cmd-Api }
+    'completion' { Cmd-Completion }
     default {
       Write-Output ("不认识的命令：" + $cmd)
       Write-Output ''

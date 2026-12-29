@@ -449,7 +449,7 @@ const ViewSettings = {
             ${window.ZXT_MCP_STDIO ? '<button class="btn btn-sm" id="aitCopyStdio" title="Claude Desktop 这类只支持命令启动的客户端用这个">复制 stdio 配置</button>' : ''}
             <button class="btn btn-sm" id="aitTestMcp">测一下</button>
           </div>
-          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词，另有 27 个 REST 接口。</p>
+          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词，另有 35 个 REST 接口。</p>
           <label class="mcp-ro"><input type="checkbox" id="mcpReadOnly"> <span>只读模式：AI 只能看，不能改</span><em>默认关</em></label>
           <div class="mcp-audit" id="mcpAudit">最近调用：读取中…</div>
           ${restAddr ? `<div class="mcp-rest">
@@ -533,13 +533,16 @@ const ViewSettings = {
               'GET    /tasks?status=todo&course=&due_before=&limit=50   列任务（status=todo|doing|done|all）',
               'POST   /tasks                         建任务 {"title":"写实验报告","due":"2026-12-31","est":90,"priority":1}',
               'GET    /tasks/{id}                    看一条任务',
-              'PATCH  /tasks/{id}                    改任务 {"due":"2027-01-02","priority":0}',
+              'PATCH  /tasks/{id}                    改任务 {"due":"2027-01-02","priority":0,"steps":["查资料","写正文"],"desc":"…","links":["https://…"]}',
               'POST   /tasks/{id}/complete           完成任务（重复任务自动生成下一条）',
               'GET    /events?from=&to=              按日期段列日程（默认今天起 7 天，最多 61 天）',
               'POST   /events                        加日程 {"title":"组会","date":"2026-12-30","start":"14:00","end":"16:00"}',
+              'PATCH  /events/{id}                   改日程 {"start":"15:00","place":"3 教"}',
               'GET    /notes?include_done=false&limit=50   列事项',
               'POST   /notes                         记事项 {"title":"问问老师","content":"…"}',
               'GET    /habits                        列习惯（今天是否打卡、连续天数）',
+              'POST   /habits                        建习惯 {"name":"早起","icon":"🌅","target":7,"remind":"07:00"}',
+              'PATCH  /habits/{id}                   改习惯 {"target":5}　　DELETE /habits/{id} 删习惯',
               'POST   /habits/{id}/check             打卡 {"date":"2026-12-29"}',
               'POST   /money                         记一笔 {"amount":12.5,"type":"out","category":"餐饮"}',
               'GET    /week                          周概览（未来 7 天）',
@@ -553,6 +556,9 @@ const ViewSettings = {
               'POST   /habits/{id}/uncheck           取消打卡 {"date":"2026-12-29"}',
               'GET    /money?month=2026-12             月度收支（默认本月，含分类汇总和明细）',
               'GET    /countdowns                    倒数日（含下一次日期和剩余天数）',
+              'POST   /countdowns                    建倒数日 {"title":"期末","date":"2027-01-10","yearly":false}',
+              'PATCH  /countdowns/{id}               改倒数日 {"date":"2027-01-12"}　　DELETE /countdowns/{id} 删倒数日',
+              'POST   /batch                         批量 {"resource":"tasks","op":"complete","ids":["tk_1","tk_2"]}（resource=tasks|events|notes|habits|countdowns，op=complete|delete|update）',
               '',
               'curl 例子（cmd.exe 里跑）：',
               'curl.exe "' + rBase + '/today?t=' + rTok + '"',
