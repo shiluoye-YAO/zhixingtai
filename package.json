@@ -1,6 +1,6 @@
 {
   "name": "zhixingtai-desktop",
-  "version": "5.95.0",
+  "version": "5.96.0",
   "description": "知行台跨平台桌面版（Linux / macOS / Windows）：Electron 外壳 + 同一套 app/ 网页层 + 纯 Node 本机服务",
   "main": "desktop/main.js",
   "private": true,

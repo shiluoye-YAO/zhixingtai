@@ -12,7 +12,7 @@ desktop/
   preload.js      contextBridge 暴露只读 zxtInit 与 zxtNative 消息桥
   server.js       纯 Node 本机 HTTP 服务：静态资源、/proxy、/fetch、35 个 /api/*、/mcp、插件沙箱桥、跨平台 OCR/TIFF/Office/解压工具
   phone-server.js 跨平台手机传文件本机服务（局域网 8791–8829，随机令牌，与 shell/PhoneServer.cs 同协议）
-  updater.js      纯 Node 自动更新模块：版本比较、平台/形态判定、资产严格挑选、流式下载 + sha256/大小校验、Linux AppImage 与 Windows 便携版/NSIS 替换助手
+  updater.js      纯 Node 自动更新模块：版本比较、平台/形态判定、资产严格挑选、流式下载 + sha256/大小校验、Linux AppImage / macOS .app 与 Windows 便携版/NSIS 替换助手
   mcp-stdio.js    跨平台 MCP stdio 桥（接 Claude Desktop 等）
   build/icon.png  打包图标（512×512）
 ```
@@ -47,30 +47,33 @@ npm run dist:mac -- --x64 --arm64
 npm run dist:win       # Windows 上跑：Electron 版 nsis + portable（可选，不是 C# 安装版）
 ```
 
-- Linux：直接 `chmod +x Zhixingtai-5.95.0-linux-x86_64.AppImage && ./Zhixingtai-5.95.0-linux-x86_64.AppImage`；无 FUSE 环境可加 `APPIMAGE_EXTRACT_AND_RUN=1` 运行，或解压 `.tar.gz` 后跑 `zhixingtai`。
-- macOS：v5.95 起 `mac.identity: "-"`，由 electron-builder 自动做 ad-hoc 签名（无需 Apple 开发者账号）；CI 在打包后对 x64 与 arm64 的 `Zhixingtai.app` 执行 `codesign --verify --deep --strict` 并断言 `Signature=adhoc`。仍没有 Apple Developer ID 签名与公证，第一次打开若被 Gatekeeper 拦住，在「访达」里右键 App → 打开，或执行：
+- Linux：直接 `chmod +x Zhixingtai-5.96.0-linux-x86_64.AppImage && ./Zhixingtai-5.96.0-linux-x86_64.AppImage`；无 FUSE 环境可加 `APPIMAGE_EXTRACT_AND_RUN=1` 运行，或解压 `.tar.gz` 后跑 `zhixingtai`。
+- macOS：v5.95 起 `mac.identity: "-"`，由 electron-builder 自动做 ad-hoc 签名（无需 Apple 开发者账号）；CI 在打包后对 x64 与 arm64 的 `Zhixingtai.app` 执行 `codesign --verify --deep --strict` 并断言 `Signature=adhoc`，再用 `ditto -x -k` 解包实际 zip 复验签名。仍没有 Apple Developer ID 签名与公证，第一次打开若被 Gatekeeper 拦住，在「访达」里右键 App → 打开，或执行：
   `xattr -dr com.apple.quarantine /Applications/Zhixingtai.app`
-- CI 的 `desktop-linux` / `desktop-macos` 两个 job 会自动构建；打 `v*` 标签时还会把 Linux / macOS 安装包上传到对应的 GitHub Release。
+- CI 的 `desktop-linux` / `desktop-macos` 两个 job 会自动构建；macOS job 还会运行 `node tests/mac-swap-live.js`，在 macOS runner 上实测更新替换助手（真 ditto 解压、假 `.app` 替换、清理、坏 zip 失败路径）；打 `v*` 标签时还会把 Linux / macOS 安装包上传到对应的 GitHub Release。
 
-## 自动覆盖升级（v5.94 起）
+## 自动覆盖升级（v5.94 起；macOS v5.96 起）
 
-Linux AppImage、Windows Electron 安装版（NSIS）与 Windows 便携版（portable）支持在设置页「检查更新 → 一键升级」自动完成下载、校验、替换/安装并重启；其余形态（Linux `.tar.gz` / 解包版、仅 ad-hoc 签名的 macOS 版、开发模式 `npm start`）会回落到「打开发布页」手动下载对应安装包。
+Linux AppImage、macOS 打包版（ad-hoc 签名 `.app` 且应用所在目录可写）、Windows Electron 安装版（NSIS）与 Windows 便携版（portable）支持在设置页「检查更新 → 一键升级」自动完成下载、校验、替换/安装并重启；其余形态（Linux `.tar.gz` / 解包版、macOS 应用目录不可写如直接从 DMG 运行、开发模式 `npm start`）会回落到「打开发布页」手动下载对应安装包。
 
-- **判定方式（凭据，不靠猜）**：`APPIMAGE` 环境变量存在 → `appimage`；Windows 上 `PORTABLE_EXECUTABLE_FILE` / `PORTABLE_EXECUTABLE_DIR` 存在 → `portable`；Windows 已打包（`app.isPackaged`）其余情况 → `nsis`；其它 → `unsupported`。
-- **资产严格匹配**：按 `zhixingtai-<版本>-win-x64-setup.exe`、`zhixingtai-<版本>-win-x64-portable.exe`、`Zhixingtai-<版本>-linux-x86_64.AppImage`、`Zhixingtai-<版本>-linux-aarch64.AppImage` 命名精确匹配，多版本资产取版本号最大的，挑不到就返回 `null`，不退而求其次选错平台。
+- **判定方式（凭据，不靠猜）**：`APPIMAGE` 环境变量存在 → `appimage`；macOS 已打包（`app.isPackaged`）→ `macos`（检查 `.app` 父目录可写，不可写则 `autoApply:false`）；Windows 上 `PORTABLE_EXECUTABLE_FILE` / `PORTABLE_EXECUTABLE_DIR` 存在 → `portable`；Windows 已打包其余情况 → `nsis`；其它 → `unsupported`。
+- **资产严格匹配**：按 `zhixingtai-<版本>-win-x64-setup.exe`、`zhixingtai-<版本>-win-x64-portable.exe`、`Zhixingtai-<版本>-linux-x86_64.AppImage`、`Zhixingtai-<版本>-linux-aarch64.AppImage`、`Zhixingtai-<版本>-mac-arm64.zip`、`Zhixingtai-<版本>-mac-x64.zip` 命名精确匹配，多版本资产取版本号最大的，挑不到就返回 `null`，不退而求其次选错平台（macOS 不选 dmg，因为自动替换需要 zip 里的 `.app` 目录）。
 - **下载安全**：先写 `.part` 临时文件，流式下载边下边算 sha256，结束后校验大小与 GitHub 返回的 `sha256:` 摘要，不一致立即删除 `.part` 并报错；私有仓库走 `api.github.com` 资产 API 带 Bearer 令牌，非 `api.github.com` 地址绝不附带令牌；文件名经清洗（去路径与危险字符、折叠 `..`、Windows 保留名加 `_`、截断 160 字符）。
 - **Linux AppImage 助手**：等待旧 PID 退出（最多 60 秒）→ `mv -f` 覆盖目标 AppImage（同目录原子替换）→ `chmod +x` → 若旧实例带调试端口，用 `bash -c` 关闭 3..1023 继承的 fd 后 `exec` 新 AppImage（没有 `bash` 时退回 `/bin/sh` 关 3..9）→ 清理自身；关掉继承 fd 解决了旧实例 `--remote-debugging-port=9333` socket 被新实例继承、导致新实例无响应的真实问题。
 - **Windows 助手**：所有路径只以 base64 嵌入 PowerShell 脚本（不拼原命令行）；因 Windows 上 `detached` 的 PowerShell 会不执行脚本、非 detached 又会被父进程退出带走，主进程先用一个引导 PowerShell 调 `Start-Process` 启动独立的隐藏 PowerShell，再等真正脚本写出 `ready` 握手文件后才退出；脚本等待旧 PID 退出（最多 40 秒）→ 安装版 `Start-Process 安装包 '/S','--updated','--force-run' -Wait` 并清理暂存目录；便携版对原 exe 重试 `Copy-Item` 80 次 × 500ms → 启动新 exe → 清理下载文件；结束后清理脚本与握手文件。
+- **macOS 助手（v5.96）**：路径以单引号转义嵌入 bash 脚本（不拼环境变量）；主进程等脚本写出 `ready` 后再退出；脚本等旧 PID 退出（最多 60 秒）→ 在 `.app` 同目录创建隐藏解压目录（保证同盘原子 `mv`）→ `ditto -x -k` 解压 zip（无 ditto 回退 `unzip -q`）→ `codesign --verify --deep --strict` 验证新 `.app` 签名 → 把旧 `.app` 移到 `.zxt-old` 备份 → 新 `.app` 移入目标位置 → `xattr -dr com.apple.quarantine` 去隔离 → 删除 zip/解压目录/备份/脚本/ready → `open -n` 重启新版本；任一步失败自动把备份移回并重新打开旧版本（旧进程还没退出时不会重复打开），日志写入数据目录 `logs/mac-update-<日期>.log`。
 - **失败处理**：下载/校验/助手启动失败会清理下载文件与 `.part`，写 `update.log`，页面回到失败状态并显示原因，不退出程序。
 
 ## 测试
 
 ```bash
-node tests/desktop-server.test.js   # 本机服务 211 项断言（静态/穿越/CSP/REST/MCP/代理/SSE/插件桥/限流/文件工具）
+node tests/desktop-server.test.js   # 本机服务 215 项断言（静态/穿越/CSP/REST/MCP/代理/SSE/插件桥/限流/文件工具/macOS 签名配置与 CI 校验）
 node tests/phone-server.test.js     # 手机传文件 45 项断言（令牌校验、上传、取回、路径穿越、超限）
 node tests/update-ui.test.js        # 更新界面状态机 109 项断言（含不支持自动升级的回落）
-node tests/updater-desktop.test.js  # 桌面端自动更新 115 项断言（版本/形态/资产挑选/路径安全/本地 HTTP 下载与摘要校验/脚本生成/就绪握手）
+node tests/updater-desktop.test.js  # 桌面端自动更新 118 项断言（版本/形态/资产挑选/路径安全/本地 HTTP 下载与摘要校验/脚本生成/就绪握手）
+node tests/mac-updater.test.js      # macOS 自动更新 64 项断言（macOS 形态/zip 资产/.app 路径反推/脚本生成/单引号转义/spawn）
 node tests/e2e/app-e2e.js           # Electron 页面端到端 48 项（需要先起 Electron，带 --remote-debugging-port=9333）
+node tests/mac-swap-live.js         # macOS 更新替换助手真机测试（仅 macOS，CI 的 macOS job 会跑）
 ```
 
 跨平台文件工具都能用环境变量指定可执行文件（`ZXT_TESSERACT` / `ZXT_MAGICK` / `ZXT_SOFFICE` / `ZXT_7Z` / `ZXT_TAR` / `ZXT_UNZIP` / `ZXT_SIPS` / `ZXT_TEXTUTIL` / `ZXT_PYTHON` / `ZXT_PDFTOTEXT`），单测也用这个机制注入假工具；`ZXT_FILE_TOOL_DISABLE=1` 可临时禁用这些外部工具。
@@ -88,7 +91,7 @@ Electron 无头环境（Xvfb、CI 冒烟）可加 `ZXT_NO_TRAY=1` 与 `ZXT_NO_SH
 | 窗口控制 / 置顶 / 小窗 / 托盘 / 全局快捷键 / 开机自启 / 通知 | 完整 | 完整（Electron 实现；无桌面会话时可用环境变量关掉托盘与快捷键） |
 | 截屏、剪贴板文字/图片/文件、文本保存、本地代理、同步目录、state.json 备份与恢复 | 完整 | 完整（Electron 45 异步 Clipboard API、`desktopCapturer`） |
 | 键盘 `speak` 朗读 | 完整（SAPI） | 完整（`speechSynthesis`；没有语音后端时会在几百毫秒内回 `speakdone`，不会卡住） |
-| 检查更新 / 自动升级 | GitHub Releases + 下载 zip、解压、覆盖、失败回滚（C# 外壳） | 请求 GitHub Releases 比较版本并显示更新说明；Linux AppImage、Windows Electron 安装版 / 便携版支持下载校验（sha256 + 大小）→ 后台助手替换或静默安装 → 自动重启；解压版 / macOS 版（仅 ad-hoc 签名）/ 开发模式回落为「打开发布页」手动下载 |
+| 检查更新 / 自动升级 | GitHub Releases + 下载 zip、解压、覆盖、失败回滚（C# 外壳） | 请求 GitHub Releases 比较版本并显示更新说明；Linux AppImage、macOS 打包版（`.app` 目录可写时）、Windows Electron 安装版 / 便携版支持下载校验（sha256 + 大小）→ 后台助手替换或静默安装 → 自动重启；Linux 解压版 / macOS 应用目录不可写 / 开发模式回落为「打开发布页」手动下载 |
 | 本机 OCR | Windows 系统 OCR（离线） | 调用 `tesseract`（`chi_sim+eng`，缺中文包自动退 `eng`）；没装时返回安装提示并自动改走视觉模型 |
 | TIFF / 多页扫描件转图 | Windows GDI+（最多 8 页、宽 ≤1600） | 依次尝试 ImageMagick（`magick` / `convert`）、Python Pillow、macOS `sips`；没装时给出安装提示 |
 | 旧版 Office / WPS 读取（.doc/.xls/.xlsb/.ppt/.wps/.et/.dps） | Windows Office / WPS COM | macOS `textutil` + LibreOffice（`soffice`，Word/表格转 txt/csv、演示转 PDF 再 `pdftotext`）；没装时提示另存为 docx/xlsx/PDF |

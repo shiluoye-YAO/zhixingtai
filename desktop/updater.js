@@ -2,9 +2,10 @@
  *
  * 支持的自动覆盖升级：
  *   - Linux AppImage：下载并校验 AppImage → 退出后由 /bin/sh 助手替换原文件并重启
+ *   - macOS（ad-hoc 签名 .app，应用目录可写）：下载并校验 zip → 退出后由 bash 助手在应用同目录解压、codesign 校验、备份替换 .app、去隔离并重启，失败自动回滚
  *   - Windows NSIS 安装版：下载并校验 setup.exe → 退出后静默安装（/S --updated --force-run）
  *   - Windows 便携版：下载并校验 portable.exe → 退出后由 PowerShell 助手替换原 exe 并重启
- * 其它形态（macOS 未签名、Linux tar.gz / 解压目录、开发模式）返回 unsupported，由主进程打开发布页。
+ * 其它形态（Linux tar.gz / 解压目录、macOS 应用目录不可写、开发模式）返回 unsupported 或 autoApply=false，由主进程打开发布页。
  */
 'use strict';
 
@@ -27,11 +28,12 @@ function cmpVer(a, b) {
 }
 
 /* 当前运行形态：
- *   appimage / nsis / portable 可以自动覆盖升级；unsupported 只能打开发布页 */
+ *   appimage / macos / nsis / portable 可以自动覆盖升级；unsupported 只能打开发布页 */
 function detectUpdateMode(platform, env, isPackaged) {
   const e = env || {};
   if (!isPackaged) return 'unsupported';
   if (platform === 'linux') return e.APPIMAGE ? 'appimage' : 'unsupported';
+  if (platform === 'darwin') return 'macos';
   if (platform === 'win32') return (e.PORTABLE_EXECUTABLE_FILE || e.PORTABLE_EXECUTABLE_DIR) ? 'portable' : 'nsis';
   return 'unsupported';
 }
@@ -54,6 +56,11 @@ function assetEligible(name, platform, arch, mode) {
   if (platform === 'linux' && mode === 'appimage') {
     if (a === 'x64') return /^zhixingtai-[\d.]+-linux-x86_64\.appimage$/.test(n);
     if (a === 'arm64') return /^zhixingtai-[\d.]+-linux-aarch64\.appimage$/.test(n);
+    return false;
+  }
+  if (platform === 'darwin' && mode === 'macos') {
+    if (a === 'x64') return /^zhixingtai-[\d.]+-mac-x64\.zip$/.test(n);
+    if (a === 'arm64') return /^zhixingtai-[\d.]+-mac-arm64\.zip$/.test(n);
     return false;
   }
   return false;
@@ -288,6 +295,131 @@ function spawnWindowsSwap(opts) {
   return { script, body, readyFile };
 }
 
+/* ---------- macOS 自动更新 ---------- */
+/* 从 Electron 可执行文件路径反推 .app 包路径：/Applications/Zhixingtai.app/Contents/MacOS/Zhixingtai → /Applications/Zhixingtai.app */
+function resolveMacAppBundle(exePath) {
+  const raw = String(exePath || '').replace(/\\/g, '/');
+  const m = /^(.*?\.app)(?:\/|$)/i.exec(raw);
+  return m ? m[1] : '';
+}
+
+function isWritableDir(dir) {
+  try { fs.accessSync(String(dir), fs.constants.W_OK); return true; } catch (_) { return false; }
+}
+
+function shQuote(s) {
+  return "'" + String(s == null ? '' : s).replace(/'/g, "'\\''") + "'";
+}
+
+/* macOS 助手：等待旧 PID 退出 → 在同目录解压 zip → codesign 深校验 → 备份旧 .app → 原子替换 → 去隔离 → 重启。
+ * 任一步失败自动把备份移回并重新打开旧版本；脚本用单引号转义嵌入路径，不拼 shell 变量。
+ * verify/openApp 默认 true；CI 真机测试传 false 来验证假 .app 的替换与回滚逻辑。 */
+function buildMacSwapScript(opts) {
+  const o = opts || {};
+  const target = String(o.targetApp || '');
+  const zip = String(o.zipFile || '');
+  const ready = String(o.readyFile || '');
+  const work = String(o.workDir || '');
+  const log = String(o.logFile || '');
+  const pid = Number(o.pid || 0) || 0;
+  const verify = o.verify !== false;
+  const openApp = o.openApp !== false;
+  const backup = target + '.zxt-old';
+  return [
+    '#!/bin/bash',
+    '# 知行台 macOS 自动更新助手：等待旧进程退出 → ditto/unzip 解压 → codesign 校验 → 备份替换 .app → 去隔离 → 重启；失败回滚',
+    'READY=' + shQuote(ready),
+    'TARGET=' + shQuote(target),
+    'ZIP=' + shQuote(zip),
+    'WORK=' + shQuote(work),
+    'BACKUP=' + shQuote(backup),
+    'LOG=' + shQuote(log),
+    'WAIT_PID=' + String(pid),
+    'VERIFY=' + (verify ? '1' : '0'),
+    'OPEN_APP=' + (openApp ? '1' : '0'),
+    'if [ -n "$LOG" ]; then LOGOUT="$LOG"; else LOGOUT="/dev/null"; fi',
+    'log(){ if [ -n "$LOG" ]; then printf \'%s %s\\n\' "$(date \'+%Y-%m-%d %H:%M:%S\')" "$*" >> "$LOG" 2>/dev/null || true; fi; }',
+    'if [ -n "$READY" ]; then : > "$READY" 2>/dev/null || true; fi',
+    'cleanup_self(){ rm -f "$READY" 2>/dev/null || true; rm -f "$0" 2>/dev/null || true; }',
+    'open_target(){',
+    '  if [ "$OPEN_APP" != "1" ]; then return 0; fi',
+    '  if [ -d "$1" ]; then open -n "$1" >>"$LOGOUT" 2>&1 || open "$1" >>"$LOGOUT" 2>&1 || true; fi',
+    '}',
+    'fail(){',
+    '  log "FAILED: $1"',
+    '  if [ -d "$BACKUP" ]; then',
+    '    rm -rf "$TARGET" 2>/dev/null || true',
+    '    mv "$BACKUP" "$TARGET" 2>/dev/null || true',
+    '  fi',
+    '  rm -rf "$WORK" 2>/dev/null || true',
+    '  rm -f "$ZIP" 2>/dev/null || true',
+    '  cleanup_self',
+    '  if ! kill -0 "$WAIT_PID" 2>/dev/null; then open_target "$TARGET"; fi',
+    '  exit 1',
+    '}',
+    'i=0',
+    'while kill -0 "$WAIT_PID" 2>/dev/null && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done',
+    'if kill -0 "$WAIT_PID" 2>/dev/null; then fail "旧进程未退出"; fi',
+    'rm -rf "$WORK" 2>/dev/null || true',
+    'mkdir -p "$WORK" || fail "无法创建解压目录"',
+    'log "extract $ZIP -> $WORK"',
+    'if command -v ditto >/dev/null 2>&1; then',
+    '  ditto -x -k "$ZIP" "$WORK" >>"$LOGOUT" 2>&1 || fail "ditto 解压失败"',
+    'elif command -v unzip >/dev/null 2>&1; then',
+    '  unzip -q "$ZIP" -d "$WORK" >>"$LOGOUT" 2>&1 || fail "unzip 解压失败"',
+    'else',
+    '  fail "找不到 ditto / unzip"',
+    'fi',
+    'NEW="$WORK/$(basename "$TARGET")"',
+    'if [ ! -d "$NEW" ]; then',
+    '  NEW=$(find "$WORK" -maxdepth 2 -type d -name "*.app" 2>/dev/null | head -n 1)',
+    'fi',
+    'if [ -z "$NEW" ] || [ ! -d "$NEW" ]; then fail "压缩包里没有 .app"; fi',
+    'if [ "$VERIFY" = "1" ]; then',
+    '  if ! /usr/bin/codesign --verify --deep --strict "$NEW" >>"$LOGOUT" 2>&1; then fail "新版本签名校验失败"; fi',
+    'fi',
+    'rm -rf "$BACKUP" 2>/dev/null || true',
+    'if [ -e "$TARGET" ]; then mv "$TARGET" "$BACKUP" || fail "无法备份旧版本"; fi',
+    'if ! mv "$NEW" "$TARGET"; then fail "无法替换新版本"; fi',
+    'if [ ! -d "$TARGET" ]; then fail "替换后目录不存在"; fi',
+    '/usr/bin/xattr -dr com.apple.quarantine "$TARGET" >>"$LOGOUT" 2>&1 || true',
+    'log "updated $TARGET"',
+    'rm -rf "$WORK" "$ZIP" "$BACKUP" 2>/dev/null || true',
+    'cleanup_self',
+    'open_target "$TARGET"',
+    'exit 0',
+    ''
+  ].join('\n');
+}
+
+function spawnMacSwap(opts) {
+  const o = opts || {};
+  if (!o.targetApp) throw new Error('缺少 macOS 应用包路径');
+  if (!o.zipFile) throw new Error('缺少 macOS 更新压缩包路径');
+  const pid = Number(o.pid || 0) || 0;
+  if (!pid) throw new Error('缺少当前进程号');
+  const targetApp = path.resolve(String(o.targetApp));
+  const zipFile = path.resolve(String(o.zipFile));
+  if (!/\.app$/i.test(targetApp)) throw new Error('macOS 应用包路径无效');
+  const dir = o.tmpDir || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+  const script = path.join(dir, 'zxt-mac-swap-' + stamp + '.sh');
+  const readyFile = script + '.ready';
+  const workDir = path.join(path.dirname(targetApp), '.zxt-mac-update-' + stamp);
+  const body = buildMacSwapScript({
+    targetApp, zipFile, pid, readyFile, workDir,
+    logFile: o.logFile || '',
+    verify: o.verify, openApp: o.openApp
+  });
+  fs.writeFileSync(script, body, { mode: 0o700 });
+  try { fs.chmodSync(script, 0o700); } catch (_) { }
+  const spawnImpl = o.spawnImpl || spawn;
+  const child = spawnImpl('/bin/bash', [script], { detached: true, stdio: 'ignore' });
+  if (child && typeof child.unref === 'function') child.unref();
+  return { script, body, readyFile, workDir, targetApp, zipFile };
+}
+
 function waitForHelperReady(helper, timeoutMs) {
   return new Promise((resolve) => {
     if (!helper || !helper.readyFile) return resolve(true);
@@ -318,5 +450,9 @@ module.exports = {
   spawnAppImageSwap,
   buildWindowsSwapScript,
   spawnWindowsSwap,
+  resolveMacAppBundle,
+  isWritableDir,
+  buildMacSwapScript,
+  spawnMacSwap,
   waitForHelperReady
 };

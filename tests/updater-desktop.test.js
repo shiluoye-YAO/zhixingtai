@@ -35,7 +35,8 @@ async function main() {
   eq(U.detectUpdateMode('win32', {}, true), 'nsis', 'Windows 安装版');
   eq(U.detectUpdateMode('win32', { PORTABLE_EXECUTABLE_DIR: 'C:\\x' }, true), 'portable', 'Windows 便携版（目录环境变量）');
   eq(U.detectUpdateMode('win32', { PORTABLE_EXECUTABLE_FILE: 'C:\\x\\a.exe' }, true), 'portable', 'Windows 便携版（文件环境变量）');
-  eq(U.detectUpdateMode('darwin', {}, true), 'unsupported', '未签名 macOS 不支持自动覆盖');
+  eq(U.detectUpdateMode('darwin', {}, true), 'macos', 'macOS 打包版可自动更新 .app');
+  eq(U.detectUpdateMode('darwin', {}, false), 'unsupported', 'macOS 开发模式不自动更新');
 
   /* 3. 资产挑选 */
   const H = 'a'.repeat(64);
@@ -48,6 +49,7 @@ async function main() {
     { name: 'Zhixingtai-5.94.0-linux-x64.tar.gz', size: 122, digest: 'sha256:' + H },
     { name: 'Zhixingtai-5.94.0-mac-arm64.dmg', size: 124, digest: 'sha256:' + H },
     { name: 'Zhixingtai-5.94.0-mac-arm64.zip', size: 119, digest: 'sha256:' + H },
+    { name: 'Zhixingtai-5.94.0-mac-x64.zip', size: 121, digest: 'sha256:' + H },
     { name: 'Zhixingtai-5.93.0-win-x64-setup.exe', size: 120, digest: 'sha256:' + H }
   ];
   const pick = (platform, arch, mode, latest) => U.pickAsset(assets, { platform, arch, mode, latest });
@@ -57,7 +59,9 @@ async function main() {
   eq((pick('linux', 'x64', 'appimage', '5.94') || {}).name, 'Zhixingtai-5.94.0-linux-x86_64.AppImage', 'Linux x64 选 AppImage');
   eq((pick('linux', 'arm64', 'appimage', '5.94') || {}).name, 'Zhixingtai-5.94.0-linux-aarch64.AppImage', 'Linux arm64 选 aarch64 AppImage');
   eq(pick('linux', 'x64', 'unsupported', '5.94'), null, 'Linux 非 AppImage 不选任何包');
-  eq(pick('darwin', 'arm64', 'unsupported', '5.94'), null, 'macOS 不选包');
+  eq((pick('darwin', 'arm64', 'macos', '5.94') || {}).name, 'Zhixingtai-5.94.0-mac-arm64.zip', 'macOS arm64 选 zip 不选 dmg');
+  eq((pick('darwin', 'x64', 'macos', '5.94') || {}).name, 'Zhixingtai-5.94.0-mac-x64.zip', 'macOS x64 选 zip');
+  eq(pick('darwin', 'arm64', 'unsupported', '5.94'), null, 'macOS 非 macos 模式不选包');
   eq(pick('win32', 'arm64', 'nsis', '5.94'), null, 'Windows arm64 无可用包');
   eq(pick('win32', 'x64', 'nsis', '') !== null, true, 'latest 为空时回退第一个可用资产');
   ok(!U.assetEligible('../Zhixingtai-5.94.0-win-x64-setup.exe', 'win32', 'x64', 'nsis'), '带路径前缀的资产名不通过');

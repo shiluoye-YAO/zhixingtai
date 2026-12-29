@@ -24,7 +24,7 @@ const os = require('os');
 const { spawnSync } = require('child_process');
 const { URL, pathToFileURL } = require('url');
 
-const API_VERSION = '5.95';
+const API_VERSION = '5.96';
 const MAX_API_BODY = 4194304;
 const MAX_PLUGIN_BODY = 524288;
 const WRITE_BURST = 120;

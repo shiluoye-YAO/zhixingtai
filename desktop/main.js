@@ -17,7 +17,7 @@ const updater = require('./updater');
 
 const APP_NAME = 'Zhixingtai';
 const DISPLAY_NAME = '知行台';
-const VERSION = '5.95';
+const VERSION = '5.96';
 const REPO_OWNER = 'shiluoye-YAO';
 const REPO_NAME = 'zhixingtai';
 const APP_ROOT = path.resolve(__dirname, '..', 'app');
@@ -209,9 +209,13 @@ function startTts(text, rate, voice, volume) {
 function pauseTts() { if (tts && tts.child && process.platform !== 'win32') { try { tts.child.kill('SIGSTOP'); } catch (_) { } } }
 function resumeTts() { if (tts && tts.child && process.platform !== 'win32') { try { tts.child.kill('SIGCONT'); } catch (_) { } } }
 
-/* ---------- 更新检查（Linux AppImage / Windows nsis / Windows 便携版可自动覆盖升级；其它形态只打开发布页） ---------- */
+/* ---------- 更新检查（Linux AppImage / macOS .app / Windows nsis 与便携版可自动覆盖升级；其它形态只打开发布页） ---------- */
 function updateMode() {
   return updater.detectUpdateMode(process.platform, process.env, app.isPackaged);
+}
+function macAppBundle() {
+  if (process.platform !== 'darwin') return '';
+  try { return updater.resolveMacAppBundle(app.getPath('exe')); } catch (_) { return ''; }
 }
 function githubToken() {
   if (process.env.ZHIXINGTAI_GITHUB_TOKEN) return process.env.ZHIXINGTAI_GITHUB_TOKEN.trim();
@@ -234,6 +238,11 @@ async function checkUpdate() {
     if (!latest) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: 'Release 里没有可识别的版本号' };
     const mode = updateMode();
     const picked = updater.pickAsset(j.assets || [], { platform: process.platform, arch: process.arch, mode, latest });
+    let autoApply = !!(picked && mode !== 'unsupported');
+    if (mode === 'macos') {
+      const bundle = macAppBundle();
+      autoApply = !!(picked && bundle && updater.isWritableDir(path.dirname(bundle)));
+    }
     return {
       ok: true, current: VERSION, latest, hasUpdate: updater.cmpVer(latest, VERSION) > 0, name: j.name || '', notes: j.body || '', publishedAt: j.published_at || '', htmlUrl: j.html_url || '',
       assetName: picked ? String(picked.name || '') : '',
@@ -242,7 +251,7 @@ async function checkUpdate() {
       assetApiUrl: picked ? String(picked.url || '') : '',
       assetDigest: picked ? String(picked.digest || '') : '',
       assetMode: mode,
-      autoApply: !!(picked && mode !== 'unsupported'),
+      autoApply,
       error: ''
     };
   } catch (e) {
@@ -508,6 +517,12 @@ async function onPageMessage(raw) {
       let dest = '';
       try {
         const mode = info.assetMode;
+        let bundle = '';
+        if (mode === 'macos') {
+          bundle = macAppBundle();
+          if (!bundle) throw new Error('找不到 macOS 应用包路径，已取消自动升级');
+          if (!updater.isWritableDir(path.dirname(bundle))) throw new Error('应用所在目录不可写，已取消自动升级');
+        }
         const asset = { name: info.assetName, url: info.assetUrl, apiUrl: info.assetApiUrl, size: info.assetSize, digest: info.assetDigest };
         if (mode === 'appimage') dest = updater.appImageUpdatePath(process.env.APPIMAGE);
         else dest = path.join(updater.updateStagingDir(os.tmpdir(), info.latest), updater.safeUpdateFilename(info.assetName));
@@ -519,6 +534,9 @@ async function onPageMessage(raw) {
         let helper;
         if (mode === 'appimage') {
           helper = updater.spawnAppImageSwap({ target: process.env.APPIMAGE, newFile: dest, pid: process.pid, args: process.argv.slice(1) });
+        } else if (mode === 'macos') {
+          const day = new Date().toISOString().slice(0, 10);
+          helper = updater.spawnMacSwap({ targetApp: bundle, zipFile: dest, pid: process.pid, logFile: path.join(logDir(), 'mac-update-' + day + '.log') });
         } else if (mode === 'portable') {
           const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
           helper = updater.spawnWindowsSwap({ kind: 'portable', target, newFile: dest, pid: process.pid });

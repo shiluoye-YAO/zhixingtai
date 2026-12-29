@@ -96,6 +96,22 @@ jobs:
             codesign -dv --verbose=4 "$app" 2>&1 | tee /tmp/zxt-codesign.txt
             grep -q "Signature=adhoc" /tmp/zxt-codesign.txt
           done
+      - name: 验证 macOS zip 经 ditto 解包后签名仍完整（更新助手同款解压路径）
+        run: |
+          set -euo pipefail
+          for z in dist/desktop/*.zip; do
+            echo "== $z =="
+            tmp="$(mktemp -d)"
+            ditto -x -k "$z" "$tmp"
+            app="$(find "$tmp" -maxdepth 2 -type d -name 'Zhixingtai.app' | head -n 1)"
+            test -n "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=4 "$app" 2>&1 | tee /tmp/zxt-zip-codesign.txt
+            grep -q "Signature=adhoc" /tmp/zxt-zip-codesign.txt
+            rm -rf "$tmp"
+          done
+      - name: 实测 macOS 自动更新替换助手（ditto 解压 / 替换 / 清理 / 坏包失败回滚）
+        run: node tests/mac-swap-live.js
       - name: 上传工作流产物
         uses: actions/upload-artifact@v4
         with:
