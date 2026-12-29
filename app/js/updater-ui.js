@@ -22,7 +22,7 @@ const UpdateUI = (() => {
     switch (st.phase) {
       case 'checking': return '正在向 GitHub Releases 检查更新…';
       case 'latest': return `已是最新版本 v${info.latest || cur()}（当前 v${info.current || cur()}）` + (info.publishedAt ? ' · 最近发布 ' + fmtDate(info.publishedAt) : '');
-      case 'available': return `发现新版本 v${info.latest}（当前 v${info.current || cur()}）` + (info.assetName ? ` · 安装包 ${info.assetName}（${fmtSize(info.assetSize)}）` : ' · 这个版本没有附带 zip 安装包');
+      case 'available': return `发现新版本 v${info.latest}（当前 v${info.current || cur()}）` + (info.assetName ? ` · 安装包 ${info.assetName}（${fmtSize(info.assetSize)}）` : ' · 这个版本没有适用于当前平台的自动升级包') + (info.autoApply === false ? ' · 当前平台将打开发布页手动下载' : '');
       case 'downloading': return `正在下载并校验：${st.pct}%${st.text ? ' · ' + st.text : ''}`;
       case 'applying': return '下载完成，正在重启并升级…窗口会自动关闭再打开，数据都保留。';
       case 'error': return '更新失败：' + (st.error || '未知错误');
@@ -31,6 +31,7 @@ const UpdateUI = (() => {
   };
   const busy = () => st.phase === 'checking' || st.phase === 'downloading' || st.phase === 'applying';
   const hasNotes = () => !!(st.info && st.info.notes);
+  const applyLabel = () => (st.info && st.info.autoApply === false) ? '打开发布页' : '一键升级并重启';
   /* v5.91：把更新说明里的 Markdown-lite（# 标题 / - · * 列表 / 1. 编号 / **粗体** / `代码` / [文字](链接)）
      渲染成安全的 HTML：先整体转义，再只生成固定的几个标签，绝不把原始 HTML 塞进 innerHTML。
      v5.92 起补上围栏代码块、引用块与分割线；未闭合的 ``` 会把余下内容整体当代码块并转义。 */
@@ -111,7 +112,7 @@ const UpdateUI = (() => {
         <div class="upd-bar" id="updBar" ${showBar() ? '' : 'hidden'}><i id="updFill" style="width:${pct}%"></i></div>
         <div class="upd-btns">
           <button class="btn btn-sm" id="updCheck" data-act="update.check" ${busy() ? 'disabled' : ''}>${(st.phase === 'idle' || st.phase === 'checking' || st.phase === 'downloading') ? '检查更新' : '重新检查'}</button>
-          <button class="btn btn-sm btn-primary" id="updApply" data-act="update.apply" ${st.phase === 'available' ? '' : 'hidden'}>一键升级并重启</button>
+          <button class="btn btn-sm btn-primary" id="updApply" data-act="update.apply" ${st.phase === 'available' ? '' : 'hidden'}>${esc(applyLabel())}</button>
           <button class="btn btn-sm" id="updNotes" data-act="update.notes" ${hasNotes() ? '' : 'hidden'}>看更新说明</button>
         </div>
         <div class="small muted upd-log" id="updLog" ${log ? '' : 'hidden'}>${esc(log)}</div>
@@ -132,7 +133,7 @@ const UpdateUI = (() => {
       btn.disabled = busy();
       btn.textContent = (st.phase === 'idle' || st.phase === 'checking' || st.phase === 'downloading') ? '检查更新' : '重新检查';
     }
-    const ap = document.getElementById('updApply'); if (ap) ap.hidden = st.phase !== 'available';
+    const ap = document.getElementById('updApply'); if (ap) { ap.hidden = st.phase !== 'available'; ap.textContent = applyLabel(); }
     const nt = document.getElementById('updNotes'); if (nt) nt.hidden = !hasNotes();
     const lg = document.getElementById('updLog');
     if (lg) { const line = logLine(); lg.textContent = line; lg.hidden = !line; }
@@ -159,7 +160,7 @@ const UpdateUI = (() => {
         st.phase = r.hasUpdate ? 'available' : 'latest';
         st.checkedAt = Date.now();
         paint();
-        if (r.hasUpdate && typeof U !== 'undefined') U.toast(`发现新版本 v${r.latest}，点「一键升级并重启」就能更新`, 'ok', 5000);
+        if (r.hasUpdate && typeof U !== 'undefined') U.toast(r.autoApply === false ? `发现新版本 v${r.latest}，点「打开发布页」下载对应安装包` : `发现新版本 v${r.latest}，点「一键升级并重启」就能更新`, 'ok', 5000);
       });
     } catch (e) {
       st.phase = 'error'; st.error = String(e && e.message ? e.message : e); paint();
@@ -178,6 +179,11 @@ const UpdateUI = (() => {
         paint();
       });
       desk.downloadUpdate((r) => {
+        if (r && r.unsupported) {
+          st.phase = 'available'; st.pct = 0; st.text = ''; paint();
+          if (typeof U !== 'undefined') U.toast('已打开 GitHub Release 页面，请下载对应安装包', 'ok', 4000);
+          return;
+        }
         if (!r || !r.ok) {
           st.phase = 'error';
           st.error = (r && r.error) || '下载或校验失败';

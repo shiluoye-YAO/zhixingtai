@@ -13,10 +13,11 @@ const { spawn } = require('child_process');
 const { fileURLToPath } = require('url');
 const { createZxtServer } = require('./server');
 const { createPhoneServer } = require('./phone-server');
+const updater = require('./updater');
 
 const APP_NAME = 'Zhixingtai';
 const DISPLAY_NAME = '知行台';
-const VERSION = '5.93';
+const VERSION = '5.94';
 const REPO_OWNER = 'shiluoye-YAO';
 const REPO_NAME = 'zhixingtai';
 const APP_ROOT = path.resolve(__dirname, '..', 'app');
@@ -208,12 +209,9 @@ function startTts(text, rate, voice, volume) {
 function pauseTts() { if (tts && tts.child && process.platform !== 'win32') { try { tts.child.kill('SIGSTOP'); } catch (_) { } } }
 function resumeTts() { if (tts && tts.child && process.platform !== 'win32') { try { tts.child.kill('SIGCONT'); } catch (_) { } } }
 
-/* ---------- 更新检查（下载安装由发布页/安装包处理，不自动覆盖） ---------- */
-function parseVer(s) { const m = /^[vV]?(\d+(?:\.\d+){0,3})/.exec(String(s || '').trim()); return m ? m[1] : ''; }
-function cmpVer(a, b) {
-  const pa = parseVer(a).split('.').map(x => parseInt(x, 10) || 0); const pb = parseVer(b).split('.').map(x => parseInt(x, 10) || 0);
-  for (let i = 0; i < 4; i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
-  return 0;
+/* ---------- 更新检查（Linux AppImage / Windows nsis / Windows 便携版可自动覆盖升级；其它形态只打开发布页） ---------- */
+function updateMode() {
+  return updater.detectUpdateMode(process.platform, process.env, app.isPackaged);
 }
 function githubToken() {
   if (process.env.ZHIXINGTAI_GITHUB_TOKEN) return process.env.ZHIXINGTAI_GITHUB_TOKEN.trim();
@@ -232,9 +230,21 @@ async function checkUpdate() {
     if (r.status === 401 || r.status === 403) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: 'GitHub 拒绝访问（HTTP ' + r.status + '），token 可能过期或没有读取权限' };
     if (!r.ok) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: '更新服务返回 HTTP ' + r.status };
     const j = await r.json();
-    const latest = parseVer(j.tag_name || j.name || '');
+    const latest = updater.parseVer(j.tag_name || j.name || '');
     if (!latest) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: 'Release 里没有可识别的版本号' };
-    return { ok: true, current: VERSION, latest, hasUpdate: cmpVer(latest, VERSION) > 0, name: j.name || '', notes: j.body || '', publishedAt: j.published_at || '', htmlUrl: j.html_url || '', error: '' };
+    const mode = updateMode();
+    const picked = updater.pickAsset(j.assets || [], { platform: process.platform, arch: process.arch, mode, latest });
+    return {
+      ok: true, current: VERSION, latest, hasUpdate: updater.cmpVer(latest, VERSION) > 0, name: j.name || '', notes: j.body || '', publishedAt: j.published_at || '', htmlUrl: j.html_url || '',
+      assetName: picked ? String(picked.name || '') : '',
+      assetSize: picked ? Number(picked.size || 0) : 0,
+      assetUrl: picked ? String(picked.browser_download_url || '') : '',
+      assetApiUrl: picked ? String(picked.url || '') : '',
+      assetDigest: picked ? String(picked.digest || '') : '',
+      assetMode: mode,
+      autoApply: !!(picked && mode !== 'unsupported'),
+      error: ''
+    };
   } catch (e) {
     return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: '连不上更新服务：' + String(e && e.message || e) };
   }
@@ -488,8 +498,48 @@ async function onPageMessage(raw) {
     }
     if (text === 'updatedownload') {
       const info = await checkUpdate();
-      if (info.ok && info.htmlUrl) { try { shell.openExternal(info.htmlUrl); } catch (_) { } }
-      post('update-status|!当前平台请从已打开的 GitHub Release 页面下载对应安装包；跨平台版不自动覆盖安装');
+      if (!info.ok) { post('update-status|!' + info.error); return; }
+      if (!info.hasUpdate) { post('update-result|' + JSON.stringify(info)); post('update-unsupported|' + (info.htmlUrl || '')); return; }
+      if (!info.autoApply || !info.assetName) {
+        if (info.htmlUrl) { try { shell.openExternal(info.htmlUrl); } catch (_) { } }
+        post('update-unsupported|' + (info.htmlUrl || ''));
+        return;
+      }
+      let dest = '';
+      try {
+        const mode = info.assetMode;
+        const asset = { name: info.assetName, url: info.assetUrl, apiUrl: info.assetApiUrl, size: info.assetSize, digest: info.assetDigest };
+        if (mode === 'appimage') dest = updater.appImageUpdatePath(process.env.APPIMAGE);
+        else dest = path.join(updater.updateStagingDir(os.tmpdir(), info.latest), updater.safeUpdateFilename(info.assetName));
+        post('update-status|正在下载 ' + info.assetName);
+        await updater.downloadUpdateAsset(asset, {
+          dest, token: githubToken(), version: VERSION,
+          onProgress: (pct, msg) => post('update-progress|' + pct + '|' + String(msg || '').replace(/\|/g, ' '))
+        });
+        let helper;
+        if (mode === 'appimage') {
+          helper = updater.spawnAppImageSwap({ target: process.env.APPIMAGE, newFile: dest, pid: process.pid, args: process.argv.slice(1) });
+        } else if (mode === 'portable') {
+          const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+          helper = updater.spawnWindowsSwap({ kind: 'portable', target, newFile: dest, pid: process.pid });
+        } else {
+          helper = updater.spawnWindowsSwap({ kind: 'nsis', installer: dest, pid: process.pid });
+        }
+        if (helper && helper.readyFile) {
+          const started = await updater.waitForHelperReady(helper, 12000);
+          if (!started) throw new Error('更新助手启动超时，已取消本次升级');
+        }
+        writeLog('info', '自动更新已就绪 v' + info.latest + ' mode=' + mode + ' helper=' + (helper && helper.script));
+        post('update-applying|' + info.latest);
+        setTimeout(() => { try { quitting = true; app.quit(); } catch (_) { } }, 350);
+      } catch (e) {
+        if (dest) {
+          try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch (_) { }
+          try { const p = dest + '.part'; if (fs.existsSync(p)) fs.unlinkSync(p); } catch (_) { }
+        }
+        writeLog('error', '自动更新失败：' + String(e && e.stack || e));
+        post('update-status|!' + String(e && e.message || e).replace(/\|/g, ' '));
+      }
       return;
     }
     if (text.startsWith('backup|')) {

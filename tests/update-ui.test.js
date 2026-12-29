@@ -166,6 +166,34 @@ const h4 = U.html();
 ok(!/id="updCheck"[^>]*disabled/.test(h4), '出错后检查按钮恢复可点');
 ok(/id="updApply"[^>]*hidden/.test(h4), '出错后隐藏升级按钮');
 
+/* 6b. v5.94 当前平台不支持自动覆盖：按钮变「打开发布页」，点击后回 available + toast，不进入错误态 */
+{
+  const envU = load();
+  const U2 = envU.UpdateUI;
+  U2.check();
+  envU.resolveCheck(Object.assign({}, INFO, {
+    current: '5.94', latest: '5.95', autoApply: false, assetName: '', assetSize: 0, assetMode: 'unsupported',
+    htmlUrl: 'https://github.com/shiluoye-YAO/zhixingtai/releases/tag/v5.95'
+  }));
+  eq(U2._state.phase, 'available', '不支持自动覆盖时仍为 available');
+  const t = U2._text();
+  ok(t.indexOf('没有适用于当前平台的自动升级包') >= 0, 'unsupported 文案提示没有自动升级包');
+  ok(t.indexOf('当前平台将打开发布页手动下载') >= 0, 'unsupported 文案提示打开发布页');
+  const h = U2.html();
+  ok(h.indexOf('>打开发布页<') >= 0 && h.indexOf('一键升级并重启') < 0, '按钮文案改为打开发布页');
+  ok(envU.toasts.some(x => x.m.indexOf('打开发布页') >= 0), '发现新版 toast 引导打开发布页');
+  U2.apply();
+  eq(envU.calls.download, 1, '仍调用 downloadUpdate 让外壳打开发布页');
+  eq(U2._state.phase, 'downloading', '等待外壳回应期间为 downloading');
+  envU.resolveApply({ ok: false, unsupported: true });
+  eq(U2._state.phase, 'available', '外壳回应 unsupported 后回到 available');
+  eq(U2._state.error, '', '不记录错误');
+  ok(U2._text().indexOf('更新失败') < 0, '不显示更新失败');
+  ok(envU.toasts[envU.toasts.length - 1].m.indexOf('已打开 GitHub Release 页面') >= 0, '提示已打开发布页');
+  ok(envU.els.updApply.textContent === '打开发布页' && envU.els.updApply.hidden === false, 'paint 恢复按钮与文案');
+  ok(/id="updCheck"[^>]*>重新检查</.test(U2.html()) || U2.html().indexOf('>重新检查<') >= 0, '检查按钮可用');
+}
+
 /* 7. 检查失败 / 已是最新 */
 U._reset();
 U.check();

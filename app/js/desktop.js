@@ -205,6 +205,10 @@
       const ver = msg.slice(16);
       window.ZXT_UPDATE_APPLYING = ver;
       if (pending.updateApply) { const cb = pending.updateApply; pending.updateApply = null; try { cb({ ok: true, version: ver }); } catch (_) { } }
+    } else if (msg.indexOf('update-unsupported|') === 0) {
+      /* v5.94：当前平台 / 版本形态不支持自动覆盖（如未签名 macOS、Linux tar.gz、开发模式），外壳已打开发布页 */
+      window.ZXT_UPDATE_UNSUPPORTED = msg.slice(19);
+      if (pending.updateApply) { const cb = pending.updateApply; pending.updateApply = null; try { cb({ ok: false, unsupported: true }); } catch (_) { } }
     } else if (msg.indexOf('keyvault|') === 0) {
       const raw = msg.slice(9);
       if (pending.keys) { const cb = pending.keys; pending.keys = null; try { cb(raw); } catch (_) { } }
