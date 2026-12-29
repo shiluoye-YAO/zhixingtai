@@ -21,7 +21,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
 | `Updater.cs` | 检查更新 / 一键升级：`UpdateInfo` + `Updater.Check()`（GitHub Releases `releases/latest`，`ZHIXINGTAI_UPDATE_API` 可覆盖地址）、`DownloadAndStage()`（https / 回环校验、最多 6 跳、zip 安全检查、剥顶层目录、必须含 `知行台.exe` 与 `app/index.html`）、`LaunchApply()`（写 `apply-update.ps1`，等旧进程退出 → 备份 → robocopy 覆盖 → 失败回滚 → 重启） |
-| `AssemblyInfo.cs` | 版本号 `5.90.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.90`） |
+| `AssemblyInfo.cs` | 版本号 `5.91.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.91`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -41,6 +41,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.91）
+
+外壳本身只同步版本号（`AssemblyInfo` 5.91.0.0、`LocalServer.cs` 的 `ApiVersion` 与 MCP `serverInfo.version` 5.91），没有改功能逻辑；本轮主要变化在网页层（插件权限模型 + CSP 允许本地脚本执行、更新说明 Markdown、搜索增强、`.zxpack` 版本边界）、安装器 `installer/Installer.cs`、以及仓库工具链 / 真机 E2E 脚本。详见根目录 `更新日志-历史.md` 的 v5.91 条目。
+
+验证：`tools/test-all.ps1` 全套 16 项全过（14 个 Node 测试 756 项断言 + 外壳编译 + RestLab 129 项）；真机 SelfTest 124 项、真机 UI E2E 41 项全过；安装器 CLI 静默安装/重装/卸载 14 项全过；安装版已部署 5.91，Release `v5.91` 附 `zhixingtai-5.91-win-x64.zip` 与 `知行台安装器.exe`。
 
 ## 改了什么（5.90）
 

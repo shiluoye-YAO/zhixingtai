@@ -146,5 +146,31 @@ eq(parsed.files[2].blob.type, 'application/octet-stream', '空 MIME 的 Blob 回
   rebuilt2.set(u8.subarray(12 + metaLen), 12 + wBytes.length);
   await throws(() => FullPack.parse(rebuilt2), '不是知行台的备份', '其它 app 的备份');
 
+  /* 8. v5.91 格式版本兼容边界 */
+  eq(FullPack.SUPPORTED_VERSION, 1, '当前支持的格式版本');
+  const payload = u8.subarray(12 + metaLen);
+  const packMeta = (patch, del) => {
+    const mm = JSON.parse(JSON.stringify(m2));
+    mm.format = 'zxt-fullpack'; mm.state.__meta.app = 'zhixingtai';
+    Object.keys(patch || {}).forEach(k => { mm[k] = patch[k]; });
+    (del || []).forEach(k => { delete mm[k]; });
+    const mb = new TextEncoder().encode(JSON.stringify(mm));
+    const out = new Uint8Array(12 + mb.length + payload.length);
+    out.set(new TextEncoder().encode('ZXTPACK1'), 0);
+    new DataView(out.buffer).setUint32(8, mb.length, true);
+    out.set(mb, 12);
+    out.set(payload, 12 + mb.length);
+    return out;
+  };
+  await throws(() => FullPack.parse(packMeta({ version: 2 })), '版本过高', '未来格式版本（v2）被挡住');
+  await throws(() => FullPack.parse(packMeta({ version: 99 })), '最多支持 v1', '报错说明当前最高支持版本');
+  await throws(() => FullPack.parse(packMeta({ version: 0 })), '版本号无效', 'version=0 无效');
+  await throws(() => FullPack.parse(packMeta({ version: 'abc' })), '版本号无效', '非数字 version 无效');
+  const noVer = await FullPack.parse(packMeta({}, ['version']));
+  eq(noVer.files.length, (m2.files || []).length, '缺 version 字段的旧包按 v1 兼容读取');
+  eq(noVer.state.tasks.length, 2, '旧包状态完整读出');
+  const strVer = await FullPack.parse(packMeta({ version: '1' }));
+  eq(strVer.files.length, (m2.files || []).length, '字符串 "1" 兼容');
+
   console.log(`完整备份包测试全部通过（${n} 项断言）`);
 })().catch(e => { console.error(e); process.exit(1); });

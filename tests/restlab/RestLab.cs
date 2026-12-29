@@ -180,7 +180,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.90") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.91") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -379,7 +379,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.90\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.91\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);
@@ -500,7 +500,7 @@ class RestLab
         body = Req("POST", "/mcp?t=" + oldToken, "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"}", null, null, out st, out meta);
         Check(st == 401, "旧 MCP 地址同样 401", st.ToString());
         body = Req("POST", "/mcp?t=" + newToken, "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"initialize\"}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"version\":\"5.90\"") >= 0, "新 MCP 地址可用（版本 5.90）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
+        Check(st == 200 && body.IndexOf("\"version\":\"5.91\"") >= 0, "新 MCP 地址可用（版本 5.91）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
         TestUpdater();
     }
 
@@ -601,10 +601,21 @@ class RestLab
     static void TestUpdater()
     {
         Type upd = srvType.Assembly.GetType("Zhixingtai.Updater");
-        Check(upd != null, "Updater 类型存在（外壳 5.90）", "");
+        Check(upd != null, "Updater 类型存在（外壳 5.91）", "");
         if (upd == null) return;
         string curVer = (string)CallStatic(upd, "CurrentVersionText");
-        Check(curVer == "5.90", "CurrentVersionText 读程序集版本 = 5.90", curVer);
+        Check(curVer == "5.91", "CurrentVersionText 读程序集版本 = 5.91", curVer);
+        /* 更新测试夹具用「比当前程序集更高的版本」，以后 bump 版本不用再手改这里 */
+        string[] cvp = curVer.Split('.');
+        int cMajor = int.Parse(cvp[0]), cMinor = int.Parse(cvp[1]);
+        string vGood = cMajor + "." + (cMinor + 1);
+        string vNoAsset = cMajor + "." + (cMinor + 2);
+        string vEvil = cMajor + "." + (cMinor + 3);
+        string vFolder = cMajor + "." + (cMinor + 4);
+        string vSlip = cMajor + "." + (cMinor + 5);
+        string vNoExe = cMajor + "." + (cMinor + 6);
+        string vCorrupt = cMajor + "." + (cMinor + 7);
+        string vGone = cMajor + "." + (cMinor + 8);
         Check((int)CallStatic(upd, "CompareVersions", "5.91", "5.90") == 1, "版本比较 5.91 > 5.90", "");
         Check((int)CallStatic(upd, "CompareVersions", "5.90", "5.90") == 0, "版本比较 5.90 = 5.90", "");
         Check((int)CallStatic(upd, "CompareVersions", "5.90", "5.91") == -1, "版本比较 5.90 < 5.91", "");
@@ -614,8 +625,8 @@ class RestLab
 
         string pad = new string('x', 300);
         byte[] goodZip = MakeZip(new string[] { "知行台.exe", "app/index.html", "app/js/app.js", "mcp-stdio.ps1" },
-            new string[] { "EXE-5.91-" + pad, "<html>v591</html>", "// app", "# stdio" });
-        byte[] folderZip = MakeZip(new string[] { "zhixingtai-5.91/知行台.exe", "zhixingtai-5.91/app/index.html" },
+            new string[] { "EXE-" + vGood + "-" + pad, "<html>new</html>", "// app", "# stdio" });
+        byte[] folderZip = MakeZip(new string[] { "zhixingtai-" + vFolder + "/知行台.exe", "zhixingtai-" + vFolder + "/app/index.html" },
             new string[] { "EXE-FOLDER-" + pad, "<html>folder</html>" });
         byte[] slipZip = MakeZip(new string[] { "知行台.exe", "app/index.html", "../evil.txt" },
             new string[] { "EXE-" + pad, "<html></html>", "evil" });
@@ -632,24 +643,24 @@ class RestLab
             stub.Routes["/slip/asset.zip"] = slipZip;
             stub.Routes["/noexe/asset.zip"] = noExeZip;
             stub.Routes["/corrupt/asset.zip"] = Encoding.UTF8.GetBytes("this-is-not-a-zip-" + pad);
-            stub.PutJson("/good/releases/latest", "{\"tag_name\":\"v5.91\",\"name\":\"知行台 v5.91\",\"body\":\"第一行\\n- 新功能\",\"published_at\":\"2026-12-29T08:00:00Z\",\"html_url\":\"https://github.com/shiluoye-YAO/zhixingtai/releases/tag/v5.91\",\"assets\":[{\"name\":\"notes.txt\",\"url\":\"" + b + "/good/notes.txt\",\"browser_download_url\":\"" + b + "/good/notes.txt\",\"size\":10},{\"name\":\"zhixingtai-5.91-win-x64.zip\",\"url\":\"" + b + "/good/assets/2\",\"browser_download_url\":\"" + b + "/good/asset.zip\",\"size\":" + goodZip.Length + "}]}");
-            stub.PutJson("/old/releases/latest", "{\"tag_name\":\"v5.90\",\"name\":\"v5.90\",\"body\":\"\",\"assets\":[]}");
-            stub.PutJson("/noasset/releases/latest", "{\"tag_name\":\"v5.92\",\"name\":\"v5.92\",\"body\":\"\",\"assets\":[]}");
-            stub.PutJson("/evil/releases/latest", "{\"tag_name\":\"v5.92\",\"name\":\"v5.92\",\"body\":\"\",\"assets\":[{\"name\":\"z-5.92.zip\",\"url\":\"https://example.com/a\",\"browser_download_url\":\"http://example.com/z-5.92.zip\",\"size\":999}]}");
-            stub.PutJson("/folder/releases/latest", "{\"tag_name\":\"v5.93\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.93-win-x64.zip\",\"url\":\"" + b + "/folder/assets/1\",\"browser_download_url\":\"" + b + "/folder/asset.zip\",\"size\":" + folderZip.Length + "}]}");
-            stub.PutJson("/slip/releases/latest", "{\"tag_name\":\"v5.94\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.94-win-x64.zip\",\"url\":\"" + b + "/slip/assets/1\",\"browser_download_url\":\"" + b + "/slip/asset.zip\",\"size\":" + slipZip.Length + "}]}");
-            stub.PutJson("/noexe/releases/latest", "{\"tag_name\":\"v5.95\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.95-win-x64.zip\",\"url\":\"" + b + "/noexe/assets/1\",\"browser_download_url\":\"" + b + "/noexe/asset.zip\",\"size\":" + noExeZip.Length + "}]}");
-            stub.PutJson("/corrupt/releases/latest", "{\"tag_name\":\"v5.96\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.96-win-x64.zip\",\"url\":\"" + b + "/corrupt/assets/1\",\"browser_download_url\":\"" + b + "/corrupt/asset.zip\",\"size\":999}]}");
+            stub.PutJson("/good/releases/latest", "{\"tag_name\":\"v" + vGood + "\",\"name\":\"知行台 v" + vGood + "\",\"body\":\"第一行\\n- 新功能\",\"published_at\":\"2026-12-29T08:00:00Z\",\"html_url\":\"https://github.com/shiluoye-YAO/zhixingtai/releases/tag/v" + vGood + "\",\"assets\":[{\"name\":\"notes.txt\",\"url\":\"" + b + "/good/notes.txt\",\"browser_download_url\":\"" + b + "/good/notes.txt\",\"size\":10},{\"name\":\"zhixingtai-" + vGood + "-win-x64.zip\",\"url\":\"" + b + "/good/assets/2\",\"browser_download_url\":\"" + b + "/good/asset.zip\",\"size\":" + goodZip.Length + "}]}");
+            stub.PutJson("/old/releases/latest", "{\"tag_name\":\"v" + curVer + "\",\"name\":\"v" + curVer + "\",\"body\":\"\",\"assets\":[]}");
+            stub.PutJson("/noasset/releases/latest", "{\"tag_name\":\"v" + vNoAsset + "\",\"name\":\"v" + vNoAsset + "\",\"body\":\"\",\"assets\":[]}");
+            stub.PutJson("/evil/releases/latest", "{\"tag_name\":\"v" + vEvil + "\",\"name\":\"v" + vEvil + "\",\"body\":\"\",\"assets\":[{\"name\":\"z-" + vEvil + ".zip\",\"url\":\"https://example.com/a\",\"browser_download_url\":\"http://example.com/z-" + vEvil + ".zip\",\"size\":999}]}");
+            stub.PutJson("/folder/releases/latest", "{\"tag_name\":\"v" + vFolder + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vFolder + "-win-x64.zip\",\"url\":\"" + b + "/folder/assets/1\",\"browser_download_url\":\"" + b + "/folder/asset.zip\",\"size\":" + folderZip.Length + "}]}");
+            stub.PutJson("/slip/releases/latest", "{\"tag_name\":\"v" + vSlip + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vSlip + "-win-x64.zip\",\"url\":\"" + b + "/slip/assets/1\",\"browser_download_url\":\"" + b + "/slip/asset.zip\",\"size\":" + slipZip.Length + "}]}");
+            stub.PutJson("/noexe/releases/latest", "{\"tag_name\":\"v" + vNoExe + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vNoExe + "-win-x64.zip\",\"url\":\"" + b + "/noexe/assets/1\",\"browser_download_url\":\"" + b + "/noexe/asset.zip\",\"size\":" + noExeZip.Length + "}]}");
+            stub.PutJson("/corrupt/releases/latest", "{\"tag_name\":\"v" + vCorrupt + "\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-" + vCorrupt + "-win-x64.zip\",\"url\":\"" + b + "/corrupt/assets/1\",\"browser_download_url\":\"" + b + "/corrupt/asset.zip\",\"size\":999}]}");
 
             Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/good");
             object info = CallStatic(upd, "Check");
             Check((bool)PropOf(info, "ok"), "Check 成功", (string)PropOf(info, "error"));
-            Check((string)PropOf(info, "latest") == "5.91", "Check 解析最新版本 5.91", (string)PropOf(info, "latest"));
+            Check((string)PropOf(info, "latest") == vGood, "Check 解析最新版本 " + vGood, (string)PropOf(info, "latest"));
             Check((bool)PropOf(info, "hasUpdate"), "Check 判断有新版本", "");
-            Check((string)PropOf(info, "assetName") == "zhixingtai-5.91-win-x64.zip", "Check 优先选带版本号的 zip 资产（跳过 txt）", (string)PropOf(info, "assetName"));
+            Check((string)PropOf(info, "assetName") == "zhixingtai-" + vGood + "-win-x64.zip", "Check 优先选带版本号的 zip 资产（跳过 txt）", (string)PropOf(info, "assetName"));
             Check((long)PropOf(info, "assetSize") == goodZip.Length, "Check 带回安装包大小", PropOf(info, "assetSize").ToString());
             Check(((string)PropOf(info, "notes")).IndexOf("新功能") >= 0, "Check 带回更新说明", "");
-            Check(((string)PropOf(info, "htmlUrl")).IndexOf("releases/tag/v5.91") >= 0, "Check 带回发布页地址", "");
+            Check(((string)PropOf(info, "htmlUrl")).IndexOf("releases/tag/v" + vGood) >= 0, "Check 带回发布页地址", "");
 
             List<int> pcts = new List<int>();
             List<string> ptexts = new List<string>();
@@ -658,7 +669,7 @@ class RestLab
             Check(File.Exists(Path.Combine(stage, "知行台.exe")), "解压出 知行台.exe", stage);
             Check(File.Exists(Path.Combine(stage, "app", "index.html")), "解压出 app/index.html", "");
             string exeText = File.ReadAllText(Path.Combine(stage, "知行台.exe"), Encoding.UTF8);
-            Check(exeText.IndexOf("EXE-5.91") == 0, "exe 内容一致", exeText.Substring(0, Math.Min(20, exeText.Length)));
+            Check(exeText.IndexOf("EXE-" + vGood) == 0, "exe 内容一致", exeText.Substring(0, Math.Min(20, exeText.Length)));
             Check(File.Exists(Path.Combine(stage, "mcp-stdio.ps1")), "其它脚本一并解压", "");
             Check(pcts.Count > 0 && pcts[pcts.Count - 1] == 100, "进度走到 100%", pcts.Count > 0 ? pcts[pcts.Count - 1].ToString() : "none");
             Check(ptexts[ptexts.Count - 1].IndexOf("校验通过") >= 0, "最后一条进度是校验通过", ptexts.Count > 0 ? ptexts[ptexts.Count - 1] : "");
@@ -689,7 +700,7 @@ class RestLab
             string errSlip = "";
             try { CallStatic(upd, "DownloadAndStage", infoSlip, (Action<int, string>)null); } catch (TargetInvocationException tie) { errSlip = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
             Check(errSlip.IndexOf("不安全的路径") >= 0, "zip 路径穿越被拦截", errSlip);
-            Check(!File.Exists(Path.Combine(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "zxt-update", "stage-5.94")), "evil.txt")), "穿越文件没有被写出", "");
+            Check(!File.Exists(Path.Combine(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "zxt-update", "stage-" + vSlip)), "evil.txt")), "穿越文件没有被写出", "");
 
             Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/folder");
             object infoFolder = CallStatic(upd, "Check");
@@ -708,7 +719,7 @@ class RestLab
             try { CallStatic(upd, "DownloadAndStage", infoCorrupt, (Action<int, string>)null); } catch (TargetInvocationException tie) { errCorrupt = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
             Check(errCorrupt.IndexOf("不是有效的 zip") >= 0, "坏 zip 给出明确错误", errCorrupt);
 
-            stub.PutJson("/gone/releases/latest", "{\"tag_name\":\"v5.97\",\"body\":\"\",\"assets\":[{\"name\":\"z-5.97.zip\",\"url\":\"" + b + "/gone/assets/1\",\"browser_download_url\":\"" + b + "/gone/none.zip\",\"size\":999}]}");
+            stub.PutJson("/gone/releases/latest", "{\"tag_name\":\"v" + vGone + "\",\"body\":\"\",\"assets\":[{\"name\":\"z-" + vGone + ".zip\",\"url\":\"" + b + "/gone/assets/1\",\"browser_download_url\":\"" + b + "/gone/none.zip\",\"size\":999}]}");
             Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/gone");
             object infoGone = CallStatic(upd, "Check");
             string errGone = "";

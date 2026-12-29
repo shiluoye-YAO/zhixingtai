@@ -90,6 +90,7 @@ function load() {
   const rec = UP.create({
     name: '测试插件',
     description: '完成提示 + 打招呼',
+    perms: ['command', 'hooks', 'style', 'notify', 'nav', 'storage', 'api.read', 'api.write'],
     code: [
       "Zxt.command('hi', '打个招呼', () => Zxt.call('create_task', { title: '来自插件' }), { icon: '👋' });",
       'Zxt.command(\'progress\', \'今日进度\', () => { const t = Zxt.call(\'get_today\'); Zxt.toast(\'还剩 \' + t.counts.openTasks, \'ok\', 4000); });',
@@ -338,6 +339,86 @@ function load() {
   UP.boot();
   eq(env.listeners.length, 1, 'boot 多次也只挂一个 DB.onChange');
   eq(UP.commands().length, 1, '重置后 boot 会重新把启用插件跑起来');
+
+  /* 11. v5.91 权限模型：默认不含写数据 / DOM，缺权限明确报错，旧脚本全权限兼容 */
+  eq(UP.PERMS.length, 9, '9 项权限');
+  ok(UP.DEFAULT_PERMS.indexOf('api.write') < 0 && UP.DEFAULT_PERMS.indexOf('dom') < 0, '默认权限不含 api.write 与 dom');
+  ok(UP.DEFAULT_PERMS.indexOf('api.read') >= 0 && UP.DEFAULT_PERMS.indexOf('command') >= 0, '默认含只读与命令');
+  ok(UP.WRITE_TOOLS.indexOf('create_task') >= 0 && UP.WRITE_TOOLS.indexOf('batch') >= 0, '写工具名单含 create_task / batch');
+  eq(UP.WRITE_TOOLS.indexOf('get_today'), -1, '读工具不在写名单');
+
+  const envP = load();
+  const P = envP.UserPlugins;
+  P.boot();
+  /* 默认权限：命令/只读可跑，写操作被拒 */
+  const def = P.create({ name: '默认权限', code: "Zxt.command('p1', '只读', () => Zxt.toast('n=' + Zxt.call('get_today').counts.openTasks, 'ok', 1));" });
+  P.reload();
+  eq(P.status(def.id).error, '', '默认权限脚本正常运行');
+  P.commands()[0].run();
+  eq(envP.toasts.pop().m, 'n=3', '默认权限能调只读工具');
+  const deniedWrite = P.create({ name: '无写权限', code: "Zxt.command('w', '写', () => Zxt.call('create_task', {title:'x'}));" });
+  P.reload();
+  const wCmd = P.commands().find(c => c.title === '写');
+  ok(wCmd, '缺写权限的脚本仍能加载并注册命令');
+  wCmd.run();
+  eq(envP.apiCalls.length, 1, '缺 api.write 时数据接口不会被调用');
+  ok(P.status(deniedWrite.id).error.indexOf('api.write') >= 0, '报错指明缺 api.write：' + P.status(deniedWrite.id).error);
+  ok(P.status(deniedWrite.id).error.indexOf('缺少权限') >= 0, '报错文案带「缺少权限」');
+  /* 加载期直接调用被拒的能力 → 加载失败并指出权限 */
+  const loadDenied = P.create({ name: '加载即写', code: "Zxt.call('create_task', {title:'偷写'});" });
+  P.reload();
+  ok(P.status(loadDenied.id).error.indexOf('api.write') >= 0, '加载期调写工具被拒并说明权限');
+  eq(envP.apiCalls.length, 1, '被拒的写调用没有到达接口');
+  const styleDenied = P.create({ name: '无样式权限', perms: [], code: "Zxt.style('.x{}');" });
+  P.reload();
+  ok(P.status(styleDenied.id).error.indexOf('style') >= 0, '缺 style 权限被拒：' + P.status(styleDenied.id).error);
+  const storeDenied = P.create({ name: '无存储权限', perms: ['command'], code: "Zxt.storage.set('a', 1);" });
+  P.reload();
+  ok(P.status(storeDenied.id).error.indexOf('storage') >= 0, '缺 storage 权限被拒：' + P.status(storeDenied.id).error);
+  const hookDenied = P.create({ name: '无钩子权限', perms: ['command'], code: "Zxt.on('task.done', () => {});" });
+  P.reload();
+  ok(P.status(hookDenied.id).error.indexOf('hooks') >= 0, '缺 hooks 权限被拒：' + P.status(hookDenied.id).error);
+  /* 显式授权 api.write 后能写 */
+  const allowedWrite = P.create({ name: '有写权限', perms: ['command', 'api.write'], code: "Zxt.command('cw', '能写', () => Zxt.call('create_task', {title:'允许'}));" });
+  P.reload();
+  P.commands().find(c => c.title === '能写').run();
+  eq(envP.apiCalls[envP.apiCalls.length - 1].name, 'create_task', '有 api.write 权限时写调用到达接口');
+  eq(P.status(allowedWrite.id).error, '', '有写权限脚本无错误');
+  /* DOM 遮蔽：默认不传 document / localStorage / fetch；勾 dom 才传 */
+  const probeCode = "Zxt.command('probe', '探测', () => Zxt.toast([typeof document, typeof localStorage, typeof fetch, typeof window].join(','), 'ok', 1));";
+  const noDom = P.create({ name: '无 DOM', perms: ['command', 'notify'], code: probeCode });
+  const withDom = P.create({ name: '有 DOM', perms: ['command', 'notify', 'dom'], code: probeCode });
+  P.reload();
+  P.commands().find(c => c.id.indexOf(noDom.id) >= 0).run();
+  eq(envP.toasts.pop().m, 'undefined,undefined,undefined,undefined', '没勾 dom 时全局对象被遮蔽成 undefined');
+  P.commands().find(c => c.id.indexOf(withDom.id) >= 0).run();
+  const domProbe = envP.toasts.pop().m;
+  ok(domProbe.indexOf('object,object,function') === 0, '勾 dom 后传入 document / localStorage / fetch：' + domProbe);
+  /* 旧脚本（无 perms 字段）按全权限兼容 */
+  envP.DB.state.userPlugins.push({ id: 'up_legacy', name: '老脚本', code: "Zxt.command('leg', '老命令', () => Zxt.toast('legacy-ok', 'ok', 1)); Zxt.call('create_task', {title:'老'});", enabled: true, createdAt: 1, updatedAt: 1, lastError: '', lastErrorAt: 0 });
+  envP.apiCalls.length = 0;
+  P.reload();
+  eq(P.status('up_legacy').error, '', '无 perms 的老脚本按全权限兼容');
+  eq(P.permsOf(P.find('up_legacy')).length, 9, '老脚本 permsOf 返回全权限');
+  eq(envP.apiCalls.length, 1, '老脚本的写调用被放行');
+  /* perms 过滤与更新 */
+  eq(P.permsOf(def).length, UP.DEFAULT_PERMS.length, '新脚本落盘默认权限清单');
+  P.update(def.id, { perms: ['command', 'nope', 'command', 'dom'] });
+  eq(P.status(def.id).perms.join(','), 'command,dom', 'perms 去重并忽略未知项');
+  P.update(def.id, { name: '只改名', perms: undefined });
+  eq(P.status(def.id).perms.join(','), 'command,dom', '不传 perms 时不清空原权限');
+  eq(P.hasPerm(P.find(def.id), 'api.write'), false, '未授权写权限');
+  /* 面板与编辑器展示权限 */
+  const panelP = P.panelHtml();
+  ok(panelP.indexOf('权限：') >= 0, '面板卡片显示权限');
+  ok(panelP.indexOf('api.write') >= 0 && panelP.indexOf('api.read') >= 0 && panelP.indexOf('dom') >= 0, 'API 速查说明权限');
+  ok(panelP.indexOf('up-perm-warn') >= 0, '含高危权限的脚本有提醒');
+  P.editor(null);
+  const em = envP.modals[envP.modals.length - 1];
+  ok(em.body.indexOf('data-up-perm') >= 0, '编辑器有权限勾选框');
+  eq((em.body.match(/data-up-perm/g) || []).length, 9, '编辑器列出 9 项权限');
+  ok(em.body.indexOf('value="api.write"') >= 0 && em.body.indexOf('value="dom"') >= 0, '编辑器包含写数据与 DOM 选项');
+  ok(em.body.indexOf('不是绝对沙箱') >= 0, '编辑器提示同页面沙箱边界');
 
   console.log(`页面插件 API 测试全部通过（${n} 项断言）`);
 })().catch(e => { console.error(e); process.exit(1); });

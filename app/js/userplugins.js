@@ -8,6 +8,10 @@
  *   Zxt.toast / Zxt.goto / Zxt.storage / Zxt.log
  * 脚本只保存在本机 state.userPlugins 里，不会上传；保存前会提示只运行可信代码。
  * 任何插件出错都被单独接住，不影响知行台本体和其他插件。
+ * v5.91 起有权限声明（rec.perms）：command / hooks / style / notify / nav / storage / api.read / api.write / dom。
+ *   新建脚本默认只开前 6 项 + api.read，不含「写数据」和「访问 DOM」；旧脚本没有 perms 字段按全权限兼容。
+ *   没勾 dom 时 document / window / localStorage / fetch 等全局对象在脚本里被参数遮蔽成 undefined；
+ *   同页面 JS 做不到绝对沙箱，只运行你信任的脚本。
  */
 const UserPlugins = (() => {
   const API_VERSION = 1;
@@ -18,6 +22,48 @@ const UserPlugins = (() => {
     'task.created': '新建任务', 'task.done': '完成任务', 'event.created': '新建日程',
     'note.created': '新建事项', 'habit.checked': '习惯打卡', 'focus.done': '专注结束',
     'state.change': '数据变更', '*': '全部事件'
+  };
+  /* v5.91 权限模型 */
+  const PERMS = ['command', 'hooks', 'style', 'notify', 'nav', 'storage', 'api.read', 'api.write', 'dom'];
+  const PERM_LABEL = {
+    command: '注册命令（命令面板）', hooks: '监听事件', style: '注入样式', notify: '弹出提示',
+    nav: '跳转页面', storage: '独立存储', 'api.read': '读取数据（只读工具）',
+    'api.write': '写入数据（增删改工具）', dom: '访问页面 DOM / 全局对象 / 网络'
+  };
+  const DEFAULT_PERMS = ['command', 'hooks', 'style', 'notify', 'nav', 'storage', 'api.read'];
+  const ALL_PERMS = PERMS.slice();
+  const WRITE_TOOLS = ['create_task', 'add_event', 'update_task', 'complete_task', 'add_note', 'check_habit', 'add_money',
+    'delete_task', 'delete_event', 'update_note', 'delete_note', 'uncheck_habit', 'update_event', 'create_habit',
+    'update_habit', 'delete_habit', 'create_countdown', 'update_countdown', 'delete_countdown', 'batch'];
+  /* 没授 dom 权限时在 new Function 形参里遮蔽掉的全局名字 */
+  const SHADOW_KEYS = ['document', 'window', 'globalThis', 'self', 'top', 'parent', 'frames', 'localStorage', 'sessionStorage', 'indexedDB', 'fetch', 'XMLHttpRequest', 'WebSocket', 'Function'];
+
+  const normPerms = (arr, fallback) => {
+    if (arr === undefined || arr === null) return (fallback || DEFAULT_PERMS).slice();
+    const src = Array.isArray(arr) ? arr : [];
+    const out = [];
+    src.forEach(p => { const k = String(p || '').trim(); if (PERMS.indexOf(k) >= 0 && out.indexOf(k) < 0) out.push(k); });
+    return out;
+  };
+  /* 旧版本（v5.90）保存的脚本没有 perms 字段：按「全部权限」兼容，编辑器再保存一次就会写成显式清单 */
+  const permsOf = (rec) => (rec && Array.isArray(rec.perms)) ? normPerms(rec.perms) : ALL_PERMS.slice();
+  const hasPerm = (rec, perm) => permsOf(rec).indexOf(perm) >= 0;
+  const needPerm = (rt, perm) => {
+    if (hasPerm(rt.rec, perm)) return;
+    throw new Error('缺少权限「' + perm + '」（' + (PERM_LABEL[perm] || perm) + '）：到插件编辑器里勾选这项权限，保存后再运行');
+  };
+  const realGlobal = (k) => {
+    try {
+      if (k === 'document') return (typeof document !== 'undefined') ? document : undefined;
+      if (k === 'localStorage') return (typeof localStorage !== 'undefined') ? localStorage : undefined;
+      if (k === 'window') return (typeof window !== 'undefined') ? window : undefined;
+      if (k === 'globalThis') return (typeof globalThis !== 'undefined') ? globalThis : undefined;
+      if (k === 'self') return (typeof self !== 'undefined') ? self : undefined;
+      if (k === 'Function') return Function;
+      if (k === 'fetch') return (typeof fetch !== 'undefined') ? fetch : undefined;
+      if (typeof globalThis !== 'undefined' && k in globalThis) return globalThis[k];
+    } catch (_) { }
+    return undefined;
   };
 
   const SAMPLE = [
@@ -104,16 +150,19 @@ const UserPlugins = (() => {
     const storagePrefix = 'zxt_up_' + id + '_';
     const storage = {
       get(key, def) {
+        needPerm(rt, 'storage');
         try {
           const raw = localStorage.getItem(storagePrefix + String(key));
           return raw == null ? def : JSON.parse(raw);
         } catch (_) { return def; }
       },
       set(key, val) {
+        needPerm(rt, 'storage');
         try { localStorage.setItem(storagePrefix + String(key), JSON.stringify(val)); return true; } catch (_) { return false; }
       },
-      del(key) { try { localStorage.removeItem(storagePrefix + String(key)); } catch (_) { } },
+      del(key) { needPerm(rt, 'storage'); try { localStorage.removeItem(storagePrefix + String(key)); } catch (_) { } },
       keys() {
+        needPerm(rt, 'storage');
         try {
           const out = [];
           for (let i = 0; i < localStorage.length; i++) {
@@ -130,6 +179,7 @@ const UserPlugins = (() => {
       version: API_VERSION,
       events: EVENTS.slice(),
       command(cid, title, run, opts) {
+        needPerm(rt, 'command');
         if (typeof cid !== 'string' || !cid.trim()) throw new Error('command：第一个参数 id 必须是非空字符串');
         if (typeof title !== 'string' || !title.trim()) throw new Error('command：标题必须是非空字符串');
         if (typeof run !== 'function') throw new Error('command：运行函数必须是 function');
@@ -151,6 +201,7 @@ const UserPlugins = (() => {
         });
       },
       on(event, handler) {
+        needPerm(rt, 'hooks');
         const ev = String(event == null ? '' : event).trim();
         if (!ev) throw new Error('on：缺少事件名');
         if (typeof handler !== 'function') throw new Error('on：处理函数必须是 function');
@@ -160,6 +211,7 @@ const UserPlugins = (() => {
         rt.hooks[ev].push(handler);
       },
       style(css) {
+        needPerm(rt, 'style');
         const text = String(css == null ? '' : css);
         if (!text) return;
         if (typeof document === 'undefined') return;
@@ -169,14 +221,17 @@ const UserPlugins = (() => {
         (document.head || document.documentElement).appendChild(el);
         rt.styles.push(el);
       },
-      toast(msg, kind, ms) { toastSafe(String(msg == null ? '' : msg), kind || '', ms || 0); },
+      toast(msg, kind, ms) { needPerm(rt, 'notify'); toastSafe(String(msg == null ? '' : msg), kind || '', ms || 0); },
       goto(view) {
+        needPerm(rt, 'nav');
         try { if (typeof App !== 'undefined' && App.goto) App.goto(String(view || 'today')); } catch (e) { fail(rt, e); }
       },
       call(name, args) {
+        const nm = String(name || '');
+        if (WRITE_TOOLS.indexOf(nm) >= 0) needPerm(rt, 'api.write'); else needPerm(rt, 'api.read');
         const api = (typeof ZxtApi !== 'undefined' && ZxtApi) ? ZxtApi : (typeof window !== 'undefined' && window.ZxtApi);
         if (!api || !api.callSync) throw new Error('call：数据接口不可用');
-        const r = api.callSync(String(name || ''), (args && typeof args === 'object') ? args : {});
+        const r = api.callSync(nm, (args && typeof args === 'object') ? args : {});
         if (!r || !r.ok) throw new Error('call「' + String(name || '') + '」失败：' + ((r && r.error) || '未知错误'));
         return r.result;
       },
@@ -191,8 +246,11 @@ const UserPlugins = (() => {
     const rt = { id: rec.id, rec: rec, commands: [], styles: [], hooks: {}, stateHooks: [], error: '', errors: 0 };
     runtime.push(rt);
     try {
-      const fn = new Function('Zxt', '"use strict";\n' + String(rec.code || '') + '\n//# sourceURL=zxt-plugin-' + rec.id + '.js');
-      fn(apiFor(rt));
+      const dom = hasPerm(rec, 'dom');
+      const fn = new Function('Zxt', ...SHADOW_KEYS, '"use strict";\n' + String(rec.code || '') + '\n//# sourceURL=zxt-plugin-' + rec.id + '.js');
+      const args = [apiFor(rt)];
+      SHADOW_KEYS.forEach(k => args.push(dom ? realGlobal(k) : undefined));
+      fn.apply(undefined, args);
       if (rec.lastError) { rec.lastError = ''; rec.lastErrorAt = 0; saveSoonSafe(); }
     } catch (e) {
       rt.commands = [];
@@ -263,7 +321,8 @@ const UserPlugins = (() => {
       error: rt ? rt.error : '',
       commands: rt ? rt.commands.length : 0,
       hooks: rt ? hookCount(rt) : 0,
-      errors: rt ? rt.errors : 0
+      errors: rt ? rt.errors : 0,
+      perms: permsOf(rec)
     };
   };
 
@@ -277,6 +336,7 @@ const UserPlugins = (() => {
       description: String(src.description || '').trim().slice(0, 120),
       code: String(src.code || '').slice(0, MAX_CODE),
       enabled: src.enabled !== false,
+      perms: normPerms(src.perms, DEFAULT_PERMS),
       createdAt: now,
       updatedAt: now,
       lastError: '',
@@ -294,6 +354,7 @@ const UserPlugins = (() => {
     if (p.description !== undefined) rec.description = String(p.description || '').trim().slice(0, 120);
     if (p.code !== undefined) rec.code = String(p.code || '').slice(0, MAX_CODE);
     if (p.enabled !== undefined) rec.enabled = !!p.enabled;
+    if (p.perms !== undefined) rec.perms = normPerms(p.perms, []);
     rec.updatedAt = Date.now();
     return rec;
   };
@@ -322,6 +383,10 @@ const UserPlugins = (() => {
   const cardHtml = (rec) => {
     const st = status(rec.id) || { commands: 0, hooks: 0 };
     const meta = ['命令 ' + st.commands + ' 个', '钩子 ' + st.hooks + ' 个', rec.updatedAt ? '改动于 ' + fmtTime(rec.updatedAt) : ''].filter(Boolean).join(' · ');
+    const pl = permsOf(rec);
+    const shortLabel = (k) => String(PERM_LABEL[k] || k).replace(/（.*?）/g, '');
+    const permTxt = pl.length ? pl.map(shortLabel).join('、') : '无（脚本只能调用 Zxt.log）';
+    const risky = pl.indexOf('dom') >= 0 || pl.indexOf('api.write') >= 0;
     return `<div class="up-card" data-id="${escSafe(rec.id)}">
       <div class="up-card-top">
         <b>${escSafe(rec.name || '未命名脚本')}</b>${badgeOf(rec)}
@@ -332,6 +397,7 @@ const UserPlugins = (() => {
       </div>
       ${rec.description ? `<div class="small muted up-desc">${escSafe(rec.description)}</div>` : ''}
       <div class="up-meta small muted">${escSafe(meta)}</div>
+      <div class="up-perms small muted">权限：${escSafe(permTxt)}${risky ? ' <span class="up-perm-warn">（含写数据 / DOM，只给信任的脚本）</span>' : ''}</div>
       ${rec.lastError ? `<div class="up-err small">${escSafe(rec.lastError)}</div>` : ''}
     </div>`;
   };
@@ -354,6 +420,7 @@ const UserPlugins = (() => {
         <code>Zxt.call('create_task', {title:'…'})</code>（与 REST / MCP 同一套 32 个数据工具）
         <code>Zxt.style(css)</code> <code>Zxt.toast(msg, 'ok')</code> <code>Zxt.goto('today')</code>
         <code>Zxt.storage.get/set/del/keys</code>（每个插件独立的本机键值空间）
+        <div class="up-api-perm small muted">权限按脚本单独授权：<code>api.read</code> 只读、<code>api.write</code> 增删改、<code>dom</code> 才给 document / fetch 等全局对象；没勾的能力调用就报错。同页面 JS 不是绝对沙箱，只运行你信任的脚本。</div>
       </div>
     </div>`;
   };
@@ -429,7 +496,8 @@ const UserPlugins = (() => {
       if (typeof Plugins !== 'undefined' && Plugins.open) Plugins.open();
       else if (typeof App !== 'undefined' && App.goto) App.goto('settings');
     });
-    const data = rec || { name: '', description: '', code: SAMPLE, enabled: true };
+    const data = rec || { name: '', description: '', code: SAMPLE, enabled: true, perms: DEFAULT_PERMS.slice() };
+    const curPerms = permsOf(data);
     if (typeof U === 'undefined' || !U.modal) return;
     U.modal({
       title: isNew ? '新建页面脚本' : '编辑页面脚本',
@@ -439,11 +507,15 @@ const UserPlugins = (() => {
           <label class="field"><span>名称</span><input type="text" data-up-name maxlength="40" value="${escSafe(data.name)}" placeholder="例如：每日完成提示"></label>
           <label class="field"><span>说明（可选）</span><input type="text" data-up-desc maxlength="120" value="${escSafe(data.description || '')}" placeholder="一句话说明这个脚本做什么"></label>
         </div>
-        <label class="field"><span>脚本代码（JavaScript，可用的全局对象只有 <code>Zxt</code>）</span>
+        <div class="up-perm-edit">
+          <div class="small muted">权限（只勾脚本真正需要的；默认不含「写数据」和「访问 DOM」）</div>
+          <div class="up-perm-list">${PERMS.map(k => `<label class="up-perm"><input type="checkbox" data-up-perm value="${k}" ${curPerms.indexOf(k) >= 0 ? 'checked' : ''}> ${escSafe(PERM_LABEL[k])}</label>`).join('')}</div>
+        </div>
+        <label class="field"><span>脚本代码（JavaScript；默认只能直接用 <code>Zxt</code>，勾了「访问页面 DOM」才会传入 document / fetch 等全局对象）</span>
           <textarea data-up-code class="up-code" rows="16" spellcheck="false" placeholder="// 在这里写你的脚本">${escSafe(data.code)}</textarea></label>
         <div class="up-ed-tip small muted">
           <label class="plg-switch"><input type="checkbox" data-up-enabled ${data.enabled !== false ? 'checked' : ''}> 保存后立即启用</label>
-          <span>脚本能读写本机数据、调 32 个数据工具，只粘贴你信任的代码。常用：<code>Zxt.command</code>、<code>Zxt.on</code>、<code>Zxt.style</code>、<code>Zxt.call</code>、<code>Zxt.toast</code>、<code>Zxt.goto</code>、<code>Zxt.storage</code>。</span>
+          <span>常用：<code>Zxt.command</code>、<code>Zxt.on</code>、<code>Zxt.style</code>、<code>Zxt.call</code>、<code>Zxt.toast</code>、<code>Zxt.goto</code>、<code>Zxt.storage</code>。写数据要勾「写入数据」，读数据要勾「读取数据」。同页面 JS 不是绝对沙箱，只运行你信任的代码。</span>
         </div>
         <div class="up-ed-err small" data-up-err></div>
       </div>`,
@@ -454,18 +526,21 @@ const UserPlugins = (() => {
         const codeEl = mask.querySelector('[data-up-code]');
         const onEl = mask.querySelector('[data-up-enabled]');
         const errEl = mask.querySelector('[data-up-err]');
+        const permEls = mask.querySelectorAll('[data-up-perm]');
         const showErr = (msg) => { if (errEl) errEl.textContent = msg || ''; };
         mask.querySelector('[data-up-save]').onclick = () => {
           const name = nameEl.value.trim() || '未命名脚本';
           const code = codeEl.value;
+          const perms = [];
+          permEls.forEach(p => { if (p.checked) perms.push(p.value); });
           if (!code.trim()) { showErr('脚本代码不能为空'); codeEl.focus(); return; }
           if (code.length > MAX_CODE) { showErr('脚本太长了（最多 ' + MAX_CODE + ' 字符）'); return; }
           let target = rec;
           if (isNew) {
             if (list().length >= MAX_PLUGINS) { showErr('页面脚本最多 ' + MAX_PLUGINS + ' 个，先删掉不用的'); return; }
-            target = create({ name: name, description: descEl.value, code: code, enabled: onEl.checked });
+            target = create({ name: name, description: descEl.value, code: code, enabled: onEl.checked, perms: perms });
           } else {
-            update(rec.id, { name: name, description: descEl.value, code: code, enabled: onEl.checked });
+            update(rec.id, { name: name, description: descEl.value, code: code, enabled: onEl.checked, perms: perms });
           }
           try { if (DB.commit) DB.commit(); else DB.save(); } catch (_) { }
           reload();
@@ -500,6 +575,7 @@ const UserPlugins = (() => {
 
   return {
     API_VERSION, EVENTS, EVENT_LABEL, SAMPLE, MAX_CODE, MAX_PLUGINS,
+    PERMS, PERM_LABEL, DEFAULT_PERMS, ALL_PERMS, WRITE_TOOLS, permsOf, hasPerm,
     list, find, create, update, remove, setEnabled,
     boot, reload, emit, commands, status, errorLogs,
     panelHtml, panelBind, editor, openCenter,

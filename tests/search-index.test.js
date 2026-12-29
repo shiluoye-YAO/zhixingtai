@@ -102,7 +102,8 @@ eq(SearchIndex.query('tasks', '批量任务', 1).length, 1, 'limit=1');
 const before = SearchIndex.builds();
 state.tasks[0].title = '写 编译原理 实验报告';
 rev++;
-eq(SearchIndex.query('tasks', 'os 实验', 10).length, 0, '改完数据旧标题搜不到');
+eq(SearchIndex.query('tasks', 'os 实验', 10)[0].id, 't1', '多关键词：os 命中原链接、实验命中新标题');
+eq(SearchIndex.query('tasks', 'os 不存在词', 10).length, 0, '多关键词必须全部命中');
 eq(SearchIndex.query('tasks', '编译原理', 10)[0].id, 't1', '新标题能搜到');
 eq(SearchIndex.builds(), before + 1, 'rev 变了只重建一次');
 SearchIndex.ensure(); SearchIndex.stats();
@@ -135,5 +136,29 @@ const b0 = SearchIndex.builds();
 SearchIndex.reset();
 SearchIndex.query('habits', '晨跑', 10);
 eq(SearchIndex.builds(), b0 + 1, 'reset 后第一次查询会重建');
+
+/* 9. v5.91：多关键词 AND、权重排序、模糊兜底、词拆分 */
+eq(SearchIndex.termsOf('OS, os 实验、测试;  ').join('|'), 'os|实验|测试', '词拆分：空格/中英文逗号分号顿号，小写去重');
+eq(SearchIndex.fuzzy('a b c', 'abc'), true, '子序列模糊：字符按顺序出现');
+eq(SearchIndex.fuzzy('abc', 'xyz'), false, '子序列模糊：缺字符不命中');
+eq(SearchIndex.fuzzy('abc', 'a'), false, '子序列模糊至少 2 字符');
+state.notes = [
+  { id: 'nA', title: '操作系统实验报告', content: '' },
+  { id: 'nB', title: '实验报告', content: '操作系统' },
+  { id: 'nC', title: '实验', content: '操作系统 报告' },
+  { id: 'nD', title: '无关', content: '操 作 系 统 实 验 报 告' },
+  { id: 'nE', title: '其他', content: '操作系统实验报告' }
+];
+rev++;
+const multi = SearchIndex.query('notes', '操作系统 实验报告', 10).map(x => x.id);
+eq(multi.join(','), 'nA,nB,nE,nD', '多关键词排序：标题全命中 > 标题+正文 > 正文 > 模糊兜底');
+eq(SearchIndex.query('notes', '操作系统 实验报告 不存在', 10).length, 0, '多关键词有一个不命中就排除');
+eq(SearchIndex.query('notes', '操作系统, 实验报告', 10).map(x => x.id).join(',') , 'nA,nB,nE,nD', '英文逗号分隔等价空格');
+eq(SearchIndex.query('notes', '操作系统 实验报告', 2).map(x => x.id).join(','), 'nA,nB', '先按权重排序再截断 limit');
+eq(SearchIndex.query('notes', '操作系统实验报告', 10).map(x => x.id).join(','), 'nA,nE,nD', '单关键词：标题 > 正文 > 模糊');
+eq(SearchIndex.query('notes', '实验报告', 10).map(x => x.id).join(','), 'nB,nA,nE,nD', '标题完全相等 > 标题开头包含 > 正文 > 模糊');
+eq(SearchIndex.query('notes', 'nC', 10).length, 0, 'id 不参与搜索');
+eq(SearchIndex.query('notes', '实验 不存在词', 10).length, 0, '多词部分命中不返回');
+ok(SearchIndex.termsOf('').length === 0, '空查询无词');
 
 console.log(`搜索索引测试全部通过（${n} 项断言）`);

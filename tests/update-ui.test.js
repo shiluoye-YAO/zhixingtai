@@ -97,9 +97,24 @@ eq(env.modals.length, 1, '打开说明弹窗');
 const m = env.modals[0];
 ok(m.title === 'v5.91 更新说明', '弹窗标题');
 ok(m.body.indexOf('&lt;b&gt;高亮&lt;/b&gt;') >= 0, '说明里的 HTML 被转义');
-ok(m.body.indexOf('· 修复一个小问题<br>· 新增功能') >= 0, '换行转成 <br>');
+ok(m.body.indexOf('<ul class="upd-ul">') >= 0 && m.body.indexOf('<li>修复一个小问题</li>') >= 0, '· 列表渲染成 ul/li');
+ok(m.body.indexOf('<li>新增功能 &lt;b&gt;高亮&lt;/b&gt;</li>') >= 0, '列表项里的 HTML 仍被转义');
 ok(m.body.indexOf('当前 v5.90 → 最新 v5.91') >= 0, '元信息含版本变化');
 ok(m.body.indexOf('releases/tag/v5.91') >= 0, '显示发布页地址');
+
+/* 4b. v5.91 更新说明 Markdown-lite 渲染 */
+const R = U.renderNotes;
+const md = R('## 新功能\n\n- **粗体** 与 `代码`\n- [发布页](https://example.com/a?x=1&y=2)\n\n1. 第一步\n2. 第二步\n\n普通一段\n第二行<script>x</script>\n\n**未闭合');
+ok(md.indexOf('<div class="upd-h">新功能</div>') >= 0, '## 标题渲染');
+ok(md.indexOf('<strong>粗体</strong>') >= 0, '**粗体** 渲染');
+ok(md.indexOf('<code>代码</code>') >= 0, '`代码` 渲染');
+ok(md.indexOf('<a href="https://example.com/a?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">发布页</a>') >= 0, '链接渲染且 & 转义、带安全属性');
+ok(md.indexOf('<ol class="upd-ol"><li>第一步</li><li>第二步</li></ol>') >= 0, '编号列表渲染成 ol/li');
+ok(md.indexOf('<p class="upd-p">普通一段<br>第二行&lt;script&gt;x&lt;/script&gt;</p>') >= 0, '普通段落换行成 br 且脚本转义');
+ok(md.indexOf('<strong>') >= 0 && md.indexOf('**未闭合') >= 0, '未闭合的 ** 原样保留不吞字符');
+ok(R('').indexOf('无内容') >= 0 && R(null).indexOf('无内容') >= 0, '空说明有兜底');
+ok(R('javascript:alert(1)').indexOf('<a ') < 0, '非 http(s) 链接不生成 <a>');
+ok(R('- 外层\n  - 子项').indexOf('<li>外层</li><li>子项</li>') >= 0, '缩进列表项也能渲染');
 
 /* 5. apply → downloading → 进度 → applying */
 U.apply();

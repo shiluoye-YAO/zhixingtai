@@ -31,6 +31,51 @@ const UpdateUI = (() => {
   };
   const busy = () => st.phase === 'checking' || st.phase === 'downloading' || st.phase === 'applying';
   const hasNotes = () => !!(st.info && st.info.notes);
+  /* v5.91：把更新说明里的 Markdown-lite（# 标题 / - · * 列表 / 1. 编号 / **粗体** / `代码` / [文字](链接)）
+     渲染成安全的 HTML：先整体转义，再只生成固定的几个标签，绝不把原始 HTML 塞进 innerHTML。 */
+  const inlineMd = (s) => esc(s)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+  const renderNotes = (raw) => {
+    const lines = String(raw == null ? '' : raw).replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let list = null;
+    let para = [];
+    const flushPara = () => { if (para.length) { out.push('<p class="upd-p">' + para.join('<br>') + '</p>'); para = []; } };
+    const flushList = () => {
+      if (!list) return;
+      out.push(list.tag === 'ol'
+        ? '<ol class="upd-ol">' + list.items.map(x => '<li>' + x + '</li>').join('') + '</ol>'
+        : '<ul class="upd-ul">' + list.items.map(x => '<li>' + x + '</li>').join('') + '</ul>');
+      list = null;
+    };
+    lines.forEach(line => {
+      const t = line.trim();
+      if (!t) { flushPara(); flushList(); return; }
+      const hm = t.match(/^(#{1,4})\s+(.+)$/);
+      if (hm) { flushPara(); flushList(); out.push('<div class="upd-h">' + inlineMd(hm[2]) + '</div>'); return; }
+      const bm = t.match(/^[-*·•]\s+(.+)$/);
+      if (bm) {
+        flushPara();
+        if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; }
+        list.items.push(inlineMd(bm[1]));
+        return;
+      }
+      const om = t.match(/^\d+[.、)]\s+(.+)$/);
+      if (om) {
+        flushPara();
+        if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', items: [] }; }
+        list.items.push(inlineMd(om[1]));
+        return;
+      }
+      flushList();
+      para.push(inlineMd(t));
+    });
+    flushPara();
+    flushList();
+    return out.join('') || '<p class="upd-p muted">（无内容）</p>';
+  };
   const showBar = () => st.phase === 'downloading' || st.phase === 'applying' || (st.phase === 'available' && st.pct > 0);
   const logLine = () => {
     const info = st.info || {};
@@ -137,11 +182,11 @@ const UpdateUI = (() => {
     U.modal({
       title: `v${info.latest || ''} 更新说明`,
       body: `<div class="upd-meta small muted">当前 v${esc(info.current || cur())} → 最新 v${esc(info.latest || '')}${info.publishedAt ? ' · 发布于 ' + esc(fmtDate(info.publishedAt)) : ''}${info.assetName ? ' · 安装包 ' + esc(info.assetName) + '（' + esc(fmtSize(info.assetSize)) + '）' : ''}</div>
-        <div class="upd-notes">${esc(info.notes).replace(/\n/g, '<br>')}</div>
+        <div class="upd-notes">${renderNotes(info.notes)}</div>
         ${info.htmlUrl ? `<div class="small muted upd-url">发布页：${esc(info.htmlUrl)}</div>` : ''}`,
       footer: '<button class="btn btn-primary" data-modal-close>知道了</button>'
     });
   };
 
-  return { html, paint, check, apply, notes, _state: st, _text: desc, _reset: () => { st.phase = 'idle'; st.info = null; st.pct = 0; st.text = ''; st.error = ''; } };
+  return { html, paint, check, apply, notes, renderNotes, _state: st, _text: desc, _reset: () => { st.phase = 'idle'; st.info = null; st.pct = 0; st.text = ''; st.error = ''; } };
 })();

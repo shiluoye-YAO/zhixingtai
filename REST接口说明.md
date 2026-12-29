@@ -43,7 +43,7 @@ http://127.0.0.1:8787/api?t=<令牌>
 | 429 | 写得太频繁（每秒最多 40 次、短时可连发 120 次）：`{"ok":false,"error":"写操作太频繁…","retryAfter":1}` + `Retry-After: 1`；读接口不受影响 |
 | 503 | 知行台窗口还没打开 / 页面还没准备好 |
 
-响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.90`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
+响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.91`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
 
 ## 限流与换令牌（v5.89）
 

@@ -19,3 +19,5 @@ _backups/
 
 # 外壳编译产物（build.ps1 生成）
 shell/bin/
+installer/bin/
+installer/obj/

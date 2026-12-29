@@ -337,7 +337,7 @@ const CloudSync = (() => {
         </div>
         <label class="sync-check"><input type="checkbox" id="csShow"> 显示密码与口令</label>
         <div class="sync-status ${c.lastLevel === 'warn' ? 'warn' : (c.lastOk === false ? 'bad' : (c.lastSync ? 'ok' : ''))}" id="csStatus" role="status" aria-live="polite"><i></i><span>${U.esc(status)}</span></div>
-        <p class="caldav-tip">坚果云填 https://dav.jianguoyun.com/dav/；Nextcloud 填 https://你的域名/remote.php/dav/files/用户名/。加密口令丢失无法恢复云端数据，请自己留一份。</p>
+        <p class="caldav-tip">坚果云填 https://dav.jianguoyun.com/dav/；Nextcloud 填 https://你的域名/remote.php/dav/files/用户名/。也可以完全自建：运行仓库里的 tools\zxt-sync-server.ps1，地址填 http://127.0.0.1:8788/（局域网给手机用加 -Bind 0.0.0.0 并设强密码）。加密口令丢失无法恢复云端数据，请自己留一份。</p>
         <div class="sync-history" id="csHist">${hist}</div>
         <div class="set-btns" style="margin-top:12px">
           <button class="btn btn-primary" id="csSync">双向同步</button>

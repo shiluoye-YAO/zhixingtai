@@ -9,6 +9,7 @@
 const FullPack = (() => {
   const MAGIC = 'ZXTPACK1';
   const FORMAT = 'zxt-fullpack';
+  const SUPPORTED_VERSION = 1; /* 当前程序能读的最高格式版本；将来格式升级靠它挡住旧程序导入新包 */
   const enc = new TextEncoder();
   const dec = new TextDecoder();
 
@@ -96,6 +97,11 @@ const FullPack = (() => {
     if (meta.state.__meta && meta.state.__meta.app && meta.state.__meta.app !== 'zhixingtai') {
       throw new Error('这不是知行台的备份');
     }
+    const ver = meta.version == null ? 1 : Number(meta.version);
+    if (!isFinite(ver) || ver < 1) throw new Error('完整备份包版本号无效');
+    if (ver > SUPPORTED_VERSION) {
+      throw new Error('完整备份包版本过高（v' + ver + '），当前知行台最多支持 v' + SUPPORTED_VERSION + '，请先升级知行台再导入');
+    }
     const dataStart = 12 + metaLen;
     const files = [];
     for (const f of (meta.files || [])) {
@@ -114,5 +120,5 @@ const FullPack = (() => {
     return { state: meta.state, files, meta };
   };
 
-  return { MAGIC, FORMAT, isPack, build, parse, backupState, countsOf };
+  return { MAGIC, FORMAT, SUPPORTED_VERSION, isPack, build, parse, backupState, countsOf };
 })();
