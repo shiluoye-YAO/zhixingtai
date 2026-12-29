@@ -20,7 +20,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.88.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.88`） |
+| `AssemblyInfo.cs` | 版本号 `5.89.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.89`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -40,6 +40,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.89）
+
+外壳这轮动了三处（`LocalServer.cs`、`MainForm.cs`、`Program.cs`）：
+
+- **换令牌**：`LocalServer.RotateToken()` 生成新 48 位令牌，写 `mcp-token.txt`、刷新 `mcp-url.txt`、更新 `McpUrl` 属性（`LoadMcpToken` 抽出 `NewMcpToken()` 复用）；`MainForm` 新增 `public LocalServer Server;` 字段（`Program.cs` 把本地服务交给它）并处理页面消息 `mcprotate`：换完把新的 MCP / 审计 / 配置地址用 `mcprotated|…` 回传，失败回 `mcprotated|!原因`。页面侧 `desktop.js` 收到后更新 `window.ZXT_MCP_URL` / `ZXT_MCP_AUDIT` / `ZXT_MCP_CONFIG`，设置页 AI 工具接入多了「换一个令牌」按钮（确认 → 换新 → 弹窗重开显示新地址）
+- **写接口限流**：`LocalServer` 加实例级令牌桶 `AllowWrite()`（容量 120、每秒补 40）：REST 非 GET 在只读检查后扣令牌，不够回 `429 Too Many Requests` + `Retry-After: 1` + `{"ok":false,"error":"写操作太频繁…","retryAfter":1}`；MCP `tools/call` 的写工具同样扣令牌，不够回 `isError`；GET 与 MCP 读工具不受限。`GET /api` 加 `rateLimit` 字段，OpenAPI 非 GET 操作补 429 响应
+- **版本号**：`ApiVersion` 5.88 → 5.89，MCP `initialize` 的 `serverInfo.version` 5.88 → 5.89，`AssemblyInfo` 5.89.0.0；REST 仍 35 接口，MCP 仍 32 工具 / 7 资源 / 5 提示词
+
+验证：9 个 Node 测试 306 项断言全过（新增 `tests/task-page.test.js` 31 项，含 zxt 命令行 82 项）；`tests/restlab/RestLab.cs` 81 → 96 项全过（限流 7 + 换令牌 8，initialize 5.89）；真机 REST 端到端 124 → 129 项全过；真机自检 119 → 124 项全过；安装版实测设置页「换一个令牌」全流程与 520 条任务分段渲染（`state.json` 未变）。
 
 ## 改了什么（5.88）
 

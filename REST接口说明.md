@@ -1,10 +1,11 @@
 # 知行台 · 本地 REST API 说明
 
-v5.84 起，桌面版内置的本地服务除了给 AI 客户端用的 MCP，还多了一套普通的 HTTP JSON 接口（`/api/...`）。脚本、Windows 快捷指令、Python、curl 都能用。**数据落在同一份知行台里**——和手动点按钮、和 MCP 工具是同一条路径（页面里的 `ZxtApi`）。v5.85 把接口从 20 个补到 27 个（能删任务 / 日程 / 事项、改事项、取消打卡、看月度收支和倒数日），并自带命令行工具 `zxt`（见下文）；v5.86 再补到 **35 个**（日程可改、习惯和倒数日能增删改、`POST /api/batch` 批量完成 / 删除 / 改多条，任务还能改 `desc` / `links` / `steps`），`zxt` 也装进了 PATH 并支持 Tab 补全、过滤与新子命令。
+v5.84 起，桌面版内置的本地服务除了给 AI 客户端用的 MCP，还多了一套普通的 HTTP JSON 接口（`/api/...`）。脚本、Windows 快捷指令、Python、curl 都能用。**数据落在同一份知行台里**——和手动点按钮、和 MCP 工具是同一条路径（页面里的 `ZxtApi`）。v5.85 把接口从 20 个补到 27 个（能删任务 / 日程 / 事项、改事项、取消打卡、看月度收支和倒数日），并自带命令行工具 `zxt`（见下文）；v5.86 再补到 **35 个**（日程可改、习惯和倒数日能增删改、`POST /api/batch` 批量完成 / 删除 / 改多条，任务还能改 `desc` / `links` / `steps`），`zxt` 也装进了 PATH 并支持 Tab 补全、过滤与新子命令；v5.89 给写接口加了限流（每秒 40 次、短时可连发 120 次，超了 429 + `Retry-After: 1`；读接口不限），设置页可以「换一个令牌」（旧的立刻 401）。
 
 - 只监听 `127.0.0.1`，外网/局域网其他设备访问不到
-- 令牌和 MCP 共用（存在本机数据目录的 `mcp-token.txt`，地址里也带着）
+- 令牌和 MCP 共用（存在本机数据目录的 `mcp-token.txt`，地址里也带着；设置 → AI 工具接入 →「换一个令牌」可随时换新，旧令牌立刻失效，`mcp-url.txt` 与 `zxt` 自动跟着换）
 - 遵守「只读模式」：开了只读，所有写操作返回 403
+- 写接口限流：REST 非 GET 请求与 MCP 写工具共用一个令牌桶（短时 120 次、每秒补 40 次），读接口不限
 - 每次调用写进 `mcp-audit.jsonl` 审计（设置 → AI 工具接入 → 「最近调用」能看到，记为 `rest.<工具名>`）
 
 ## 地址与鉴权
@@ -39,13 +40,19 @@ http://127.0.0.1:8787/api?t=<令牌>
 | 404 | 路径不存在；或 `找不到任务：xxx` / `找不到日程：xxx` / `找不到事项：xxx` / `找不到习惯：xxx` / `找不到倒数日：xxx` |
 | 405 | 路径对、方法不对（错误信息里会说这个接口支持什么方法） |
 | 413 | 请求体超过 4 MB（`Content-Length` 大于 4194304 字节；`/api/*` 与 `/mcp` 都拦，在解析和分配缓冲之前就拒）：`{"ok":false,"error":"请求体太大（上限 4 MB）"}`；`/mcp` 回 JSON-RPC error（-32600）；恰好 4 MB 不拦 |
+| 429 | 写得太频繁（每秒最多 40 次、短时可连发 120 次）：`{"ok":false,"error":"写操作太频繁…","retryAfter":1}` + `Retry-After: 1`；读接口不受影响 |
 | 503 | 知行台窗口还没打开 / 页面还没准备好 |
 
-响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.88`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
+响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.89`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
+
+## 限流与换令牌（v5.89）
+
+- **写接口限流**：REST 的 `POST` / `PATCH` / `PUT` / `DELETE` 与 MCP 写工具共用一个令牌桶——短时可连发 **120 次**，之后每秒补 **40 次**。超了 REST 返回 HTTP **429** + `Retry-After: 1`，响应体 `{"ok":false,"error":"写操作太频繁：写接口每秒最多 40 次（短时可连发 120 次），稍后再试","retryAfter":1}`；MCP 写工具返回 `isError: true` 和同一句提示。`GET` 读接口和 MCP 读工具完全不受限。`GET /api` 的 `rateLimit` 字段：`writesPerSecond=40`、`writeBurst=120`、`scope`；`zxt` 碰到 429 会自动重试最多 3 次（累计约 1.4 秒）。
+- **换一个令牌**：设置 → AI 工具接入 →「换一个令牌」→ 确认后立刻生成新的 48 位令牌并写回 `mcp-token.txt`、刷新 `mcp-url.txt`；旧的地址、旧令牌立刻 401（REST 和 MCP 都是）。已经接好的客户端重新复制弹窗里的新地址即可；`zxt` 每次运行都读 `mcp-url.txt`，不用改配置。
 
 ## 接口一览（35 个）
 
-`GET /api` 返回机器可读的接口清单（含 `readOnly` 当前状态），`GET /api/openapi.json` 返回 OpenAPI 3.0 描述（20 条路径 / 33 个操作），可直接导入 Postman、Apifox、Swagger Editor。
+`GET /api` 返回机器可读的接口清单（含 `readOnly` 当前状态与 `rateLimit` 限流参数），`GET /api/openapi.json` 返回 OpenAPI 3.0 描述（20 条路径 / 33 个操作，非 GET 操作都标了 429），可直接导入 Postman、Apifox、Swagger Editor。
 
 ### 读
 
@@ -93,7 +100,7 @@ http://127.0.0.1:8787/api?t=<令牌>
 
 > 写接口的请求体必须是 JSON 对象，带 `Content-Type: application/json`。
 
-## 不想自己拼 HTTP？用命令行工具 zxt（v5.85 起，v5.86 扩充，v5.88 加 watch / import / export）
+## 不想自己拼 HTTP？用命令行工具 zxt（v5.85 起，v5.86 扩充，v5.88 加 watch / import / export，v5.89 起碰到 429 自动重试）
 
 `zxt.cmd`（仓库根目录、安装目录 `%LOCALAPPDATA%\Programs\Zhixingtai\zxt.cmd` 都有）是一个薄封装：自动从 `mcp-url.txt` 读地址和令牌，走的就是上面这套 REST。Windows PowerShell 5.1 / 7 都能跑。v5.86 起发布脚本会把 `%LOCALAPPDATA%\Programs\Zhixingtai` 加进用户 `Path`（新开终端直接敲 `zxt` 就行），并在 PowerShell 的 profile 里写入受保护的补全加载块：`zxt <Tab>` 能补全命令、子命令、参数、枚举值和「今天 / 明天 / 后天」。
 
@@ -236,7 +243,7 @@ print(call("POST", "/tasks", {"title": "背单词", "est": 30, "repeat": "daily"
 | 自己写脚本、快捷指令、curl、Python | REST（`/api/...`），或直接用 `zxt` 命令行 |
 | 想用 Postman 点着试 | 先把 `GET /api/openapi.json`（带上令牌）保存成文件，再导入 |
 
-两套东西共用同一个令牌、同一份「只读模式」开关和同一份调用审计；v5.87 起 MCP 工具补到 32 个，原来只在 REST 里用的 17 个处理（`get_task`、`list_events`、`delete_task`、`delete_event`、`update_note`、`delete_note`、`uncheck_habit`、`money_month`、`list_countdowns`、`update_event`、`create_habit`、`update_habit`、`delete_habit`、`create_countdown`、`update_countdown`、`delete_countdown`、`batch`）也全部注册成 MCP 工具，AI 客户端能直接调；MCP 另有 7 个资源（today / tasks / week / stats / countdowns / habits / money）和 5 个提示词（daily_plan / weekly_review / monthly_review / weekly_plan / exam_sprint）。REST 独有的是 `GET /api` 索引和 `GET /api/openapi.json`。
+两套东西共用同一个令牌、同一份「只读模式」开关和同一份调用审计；写接口的限流（120 突发 / 每秒 40）也是两边共用同一个桶，v5.89 起两边的令牌都能在设置里一键换新；v5.87 起 MCP 工具补到 32 个，原来只在 REST 里用的 17 个处理（`get_task`、`list_events`、`delete_task`、`delete_event`、`update_note`、`delete_note`、`uncheck_habit`、`money_month`、`list_countdowns`、`update_event`、`create_habit`、`update_habit`、`delete_habit`、`create_countdown`、`update_countdown`、`delete_countdown`、`batch`）也全部注册成 MCP 工具，AI 客户端能直接调；MCP 另有 7 个资源（today / tasks / week / stats / countdowns / habits / money）和 5 个提示词（daily_plan / weekly_review / monthly_review / weekly_plan / exam_sprint）。REST 独有的是 `GET /api` 索引和 `GET /api/openapi.json`。
 
 ## 注意
 
