@@ -30,6 +30,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: 跑全部 Node 单元测试（含 Windows 专属的 zxt 命令行 45 项）
+      - name: 跑全部 Node 单元测试（含 Windows 专属的 zxt 命令行 82 项）
         shell: pwsh
         run: ./tools/test-all.ps1 -SkipShell

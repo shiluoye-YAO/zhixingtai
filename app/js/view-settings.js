@@ -448,8 +448,9 @@ const ViewSettings = {
             <button class="btn btn-sm" id="aitCopyMcpJson">复制客户端配置</button>
             ${window.ZXT_MCP_STDIO ? '<button class="btn btn-sm" id="aitCopyStdio" title="Claude Desktop 这类只支持命令启动的客户端用这个">复制 stdio 配置</button>' : ''}
             <button class="btn btn-sm" id="aitTestMcp">测一下</button>
+            <button class="btn btn-sm" id="aitRotateToken" title="换掉当前令牌：旧地址和旧令牌立刻失效，已经接好的 AI 客户端 / 脚本要重新复制新地址">换一个令牌</button>
           </div>
-          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 32 个工具（和 35 个 REST 接口同一套能力）、7 个资源、5 个提示词。</p>
+          <p class="mcp-note">只监听 127.0.0.1，令牌存在本机数据目录（随时能点「换一个令牌」，旧的立刻失效）；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 32 个工具（和 35 个 REST 接口同一套能力）、7 个资源、5 个提示词。写接口限流：每秒 40 次、短时可连发 120 次。</p>
           <label class="mcp-ro"><input type="checkbox" id="mcpReadOnly"> <span>只读模式：AI 只能看，不能改</span><em>默认关</em></label>
           <div class="mcp-audit" id="mcpAudit">最近调用：读取中…</div>
           ${restAddr ? `<div class="mcp-rest">
@@ -459,7 +460,7 @@ const ViewSettings = {
               <button class="btn btn-sm" id="aitCopyRest">复制 REST 地址</button>
               <button class="btn btn-sm" id="aitCopyRestDoc">复制接口速查</button>
             </div>
-            <p class="mcp-note">和 MCP 共用令牌，同样只监听 127.0.0.1、同样受只读模式约束。接口清单看 GET /api，OpenAPI 3 描述在 GET /api/openapi.json（可导入 Postman / Apifox）。</p>
+            <p class="mcp-note">和 MCP 共用令牌，同样只监听 127.0.0.1、同样受只读模式约束。写接口限流：每秒最多 40 次、短时可连发 120 次（超了返回 429 + Retry-After: 1），读接口不限。接口清单看 GET /api，OpenAPI 3 描述在 GET /api/openapi.json（可导入 Postman / Apifox）。</p>
           </div>` : ''}
         </div>` : '<p class="small muted" style="margin-top:10px">MCP 服务只在桌面版里提供。</p>'}
         <div class="ai-tool-grid">
@@ -511,6 +512,23 @@ const ViewSettings = {
               } finally { ro.disabled = false; }
             };
           }
+          const bRotate = U.$('#aitRotateToken', el);
+          if (bRotate) bRotate.onclick = async () => {
+            const okSure = await U.confirmBox('换一个新的令牌？', '换完以后旧地址和旧令牌立刻失效，已经接好的 AI 客户端、脚本要重新复制新地址。你自己的数据不受影响。', { okText: '换一个', danger: true });
+            if (!okSure) return;
+            if (!window.ZxtDesk || !window.ZxtDesk.rotateMcpToken) { U.toast('只有桌面版能换令牌', 'warn'); return; }
+            const prevLabel = bRotate.textContent;
+            bRotate.disabled = true;
+            bRotate.textContent = '换着…';
+            window.ZxtDesk.rotateMcpToken((res) => {
+              bRotate.disabled = false;
+              bRotate.textContent = prevLabel;
+              if (!res || !res.ok) { U.toast('换令牌失败：' + ((res && res.error) || '未知原因'), 'err'); return; }
+              try { App.closeAllModals(); } catch (_) { }
+              ViewSettings.openAiTools();
+              U.toast('令牌已换新：旧的已失效，新地址已经填好', 'ok');
+            });
+          };
           U.$('#aitCopyMcp', el).onclick = async () => {
             const ok = await U.copyText(mcp);
             U.toast(ok ? 'MCP 地址已复制' : '复制失败，可以手动选中地址', ok ? 'ok' : 'err');
@@ -528,6 +546,8 @@ const ViewSettings = {
               '知行台 · 本地 REST API 速查（只监听 127.0.0.1）',
               '基址：' + rBase + '　令牌：每条地址后加 ?t=' + rTok + '，或请求头 Authorization: Bearer <令牌>',
               '成功直接返回数据 JSON；失败返回 {"ok":false,"error":"原因"}，HTTP 400 / 404 / 405 等',
+              '写接口限流：每秒最多 40 次、短时可连发 120 次，超了 429 + Retry-After: 1（读接口不限）',
+              '令牌换新：设置 → AI 工具接入 →「换一个令牌」，旧地址立刻失效（zxt 读 mcp-url.txt 自动跟着换）',
               '',
               'GET    /today                         今天的日程 / 任务 / 事项 / 习惯 / 记账',
               'GET    /tasks?status=todo&course=&due_before=&limit=50   列任务（status=todo|doing|done|all）',

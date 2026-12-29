@@ -1,10 +1,10 @@
 ﻿# 知行台 一键全测（v5.87 起）
 #
 # 跑三件事：
-#   1) Node 单元测试：tests\*.test.js 全部 8 个（紧急度、四象限、健康检测、回收站包装、流式调用、全权多轮、本地 API、zxt 命令行）
+#   1) Node 单元测试：tests\*.test.js 全部 9 个（紧急度、四象限、健康检测、回收站包装、流式调用、全权多轮、本地 API、zxt 命令行、任务页分段渲染）
 #   2) 编译外壳（仅 Windows）：shell\build.ps1 → shell\bin\知行台.exe
 #   3) RestLab 本地服务集成测试（仅 Windows）：反射起 LocalServer，真走 127.0.0.1 的 HTTP，
-#      验 35 个 REST 接口、MCP 32 工具 / 7 资源 / 5 提示词、只读模式、4 MB 请求体 413 上限、OpenAPI、审计
+#      验 35 个 REST 接口、MCP 32 工具 / 7 资源 / 5 提示词、只读模式、4 MB 请求体 413 上限、写接口限流 429、换令牌、OpenAPI、审计
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-all.ps1

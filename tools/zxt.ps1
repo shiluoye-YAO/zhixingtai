@@ -126,6 +126,7 @@ function Invoke-Zxt([string]$Method, [string]$Path, $Body, [switch]$Raw) {
       $p['Body'] = [System.Text.Encoding]::UTF8.GetBytes([string]$text)
     }
   }
+  for ($attempt = 0; $attempt -lt 4; $attempt++) {
   try {
     $resp = Invoke-WebRequest @p
     $respText = $resp.Content
@@ -155,6 +156,11 @@ function Invoke-Zxt([string]$Method, [string]$Path, $Body, [switch]$Raw) {
       } catch { }
     }
     else { $msg = $_.Exception.Message }
+    # v5.89：写接口限流 429 时等一会儿重试（最多重试 3 次，累计约 1.4 秒）
+    $is429 = $false
+    try { if ($_.Exception -and $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 429) { $is429 = $true } } catch { }
+    if (-not $is429) { try { if ([string]$_.ErrorDetails.Message -match '太频繁') { $is429 = $true } } catch { } }
+    if ($is429 -and $attempt -lt 3) { Start-Sleep -Milliseconds (300 + 400 * $attempt); continue }
     if ($msg -match 'Unable to connect|actively refused|Connection refused|无法连接到远程服务器|No connection could be made') {
       $msg = "连不上知行台（$($cfg.host)）—— 桌面版开着吗？（地址取自 mcp-url.txt，重启知行台会刷新）"
     }
@@ -162,6 +168,7 @@ function Invoke-Zxt([string]$Method, [string]$Path, $Body, [switch]$Raw) {
       $msg = '知行台窗口还没打开好，等主界面出来再试（503）'
     }
     throw $msg
+  }
   }
 }
 

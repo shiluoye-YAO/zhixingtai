@@ -88,6 +88,7 @@ internal static class Program
 		form.McpAuditUrl = localServer.McpAuditUrl;
 		form.McpConfigUrl = localServer.McpConfigUrl;
 		form.McpStdioPath = Path.Combine(baseDirectory, "mcp-stdio.ps1");
+		form.Server = localServer;
 		localServer.AppBridge = form.CallApp;
 		try
 		{

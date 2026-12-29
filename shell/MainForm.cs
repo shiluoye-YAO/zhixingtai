@@ -112,6 +112,8 @@ internal class MainForm : Form
 
 	public string McpStdioPath = "";
 
+	public LocalServer Server;
+
 	private int crashCount;
 
 	private DateTime lastCrash = DateTime.MinValue;
@@ -604,6 +606,24 @@ internal class MainForm : Form
 			return;
 		case "mini":
 			ToggleMini();
+			return;
+		case "mcprotate":
+			/* v5.89：设置页「换一个令牌」——换新令牌、刷新 mcp-url.txt，把新地址回传给页面（window.ZXT_MCP_* 由 desktop.js 更新） */
+			if (Server != null)
+			{
+				try
+				{
+					Server.RotateToken();
+					McpUrl = Server.McpUrl;
+					McpAuditUrl = Server.McpAuditUrl;
+					McpConfigUrl = Server.McpConfigUrl;
+					PostToPage("mcprotated|" + McpUrl + "|" + McpAuditUrl + "|" + McpConfigUrl);
+				}
+				catch (Exception exRot)
+				{
+					PostToPage("mcprotated|!" + exRot.Message.Replace("|", "/"));
+				}
+			}
 			return;
 		}
 		if (text.StartsWith("speak|"))

@@ -177,7 +177,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.88") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.89") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -376,7 +376,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.88\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.88，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.89\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);
@@ -446,6 +446,58 @@ class RestLab
         Check(statusLine.IndexOf("413") >= 0, "Content-Length 超大（100 MB）也直接 413，不分配缓冲", statusLine);
         raw = RawPost("/api/today?t=" + token, 4194304, out statusLine);
         Check(statusLine.IndexOf("413") < 0, "恰好 4 MB（上限值）不触发 413", statusLine);
+
+        /* ==== v5.89：写接口限流（令牌桶：短时 120 次、每秒补 40 次；只限写，不限读） ==== */
+        body = Req("GET", "/api" + T, null, null, null, out st, out meta);
+        Dictionary<string, object> idx2 = Dict(body);
+        Dictionary<string, object> rl = idx2.ContainsKey("rateLimit") ? (Dictionary<string, object>)idx2["rateLimit"] : null;
+        Check(st == 200 && rl != null && Convert.ToInt32(rl["writesPerSecond"]) == 40 && Convert.ToInt32(rl["writeBurst"]) == 120 && Convert.ToString(rl["scope"]).IndexOf("读接口不限") >= 0, "GET /api 暴露 rateLimit（每秒 40、突发 120、读不限）", rl == null ? "no rateLimit" : ("perSec=" + rl["writesPerSecond"] + " burst=" + rl["writeBurst"]));
+
+        FieldInfo tokField = srvType.GetField("writeTokens", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo atField = srvType.GetField("writeRateAt", BindingFlags.Instance | BindingFlags.NonPublic);
+        Check(tokField != null && atField != null, "限流字段可反射（测试用）", "");
+        tokField.SetValue(srvObj, (double)0.0);
+        atField.SetValue(srvObj, DateTime.UtcNow);
+        calls.Clear();
+        body = Req("POST", "/api/tasks" + T, "{\"title\":\"限流测试\"}", null, null, out st, out meta);
+        Check(st == 429 && body.IndexOf("\"ok\":false") >= 0 && body.IndexOf("太频繁") >= 0 && body.IndexOf("\"retryAfter\":1") >= 0 && calls.Count == 0, "写接口令牌用光 → 429 + ok:false + retryAfter，不落到页面层", st + " " + body);
+        body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
+        Check(st == 200, "被限流时 GET 读接口照常 200", st.ToString());
+        calls.Clear();
+        body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"tools/call\",\"params\":{\"name\":\"create_task\",\"arguments\":{\"title\":\"x\"}}}", null, null, out st, out meta);
+        Check(st == 200 && body.IndexOf("\"isError\":true") >= 0 && body.IndexOf("太频繁") >= 0 && calls.Count == 0, "MCP 写工具同样被限流（isError + 不落到页面层）", body);
+        calls.Clear();
+        body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"tools/call\",\"params\":{\"name\":\"get_today\",\"arguments\":{}}}", null, null, out st, out meta);
+        Check(st == 200 && body.IndexOf("\"isError\":false") >= 0 && calls.Count == 1 && calls[0].StartsWith("get_today|"), "被限流时 MCP 读工具照常可用", body.Substring(0, Math.Min(140, body.Length)));
+        System.Threading.Thread.Sleep(1100);
+        calls.Clear();
+        body = Req("POST", "/api/tasks" + T, "{\"title\":\"限流恢复\"}", null, null, out st, out meta);
+        Check(st == 200 && calls.Count == 1 && body.IndexOf("tk_new") >= 0, "过 1 秒多令牌补回来，写接口恢复 200", st + " " + body);
+
+        /* ==== v5.89：换一个令牌（RotateToken） ==== */
+        string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zhixingtai");
+        string tokenFilePath = Path.Combine(dataDir, "mcp-token.txt");
+        string rotUrlFile = Path.Combine(dataDir, "mcp-url.txt");
+        string oldToken = token;
+        string newToken = (string)srvType.GetMethod("RotateToken").Invoke(srvObj, null);
+        token = newToken;
+        Check(newToken != null && newToken.Length == 48 && newToken != oldToken, "RotateToken 生成新令牌（48 位十六进制）", "len=" + (newToken == null ? -1 : newToken.Length));
+        string savedTok = "";
+        try { savedTok = File.ReadAllText(tokenFilePath, Encoding.UTF8).Trim(); } catch { }
+        Check(savedTok == newToken, "mcp-token.txt 已写入新令牌", savedTok == newToken ? "ok" : savedTok);
+        string urlNow = "";
+        try { urlNow = File.ReadAllText(rotUrlFile, Encoding.UTF8); } catch { }
+        Check(urlNow.IndexOf("?t=" + newToken) >= 0, "mcp-url.txt 已刷新成新地址", urlNow);
+        string propUrl = (string)srvType.GetProperty("McpUrl").GetValue(srvObj, null);
+        Check(propUrl.IndexOf("?t=" + newToken) >= 0, "McpUrl 属性同步新令牌", propUrl);
+        body = Req("GET", "/api/today?t=" + oldToken, null, null, null, out st, out meta);
+        Check(st == 401, "旧令牌立刻失效 → 401", st.ToString());
+        body = Req("GET", "/api/today?t=" + newToken, null, null, null, out st, out meta);
+        Check(st == 200, "新令牌可访问 → 200", st.ToString());
+        body = Req("POST", "/mcp?t=" + oldToken, "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"}", null, null, out st, out meta);
+        Check(st == 401, "旧 MCP 地址同样 401", st.ToString());
+        body = Req("POST", "/mcp?t=" + newToken, "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"initialize\"}", null, null, out st, out meta);
+        Check(st == 200 && body.IndexOf("\"version\":\"5.89\"") >= 0, "新 MCP 地址可用（版本 5.89）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
     }
 
     static void Main(string[] args)
@@ -454,8 +506,10 @@ class RestLab
         string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Zhixingtai");
         string urlFile = Path.Combine(dataDir, "mcp-url.txt");
         auditFile = Path.Combine(dataDir, "mcp-audit.jsonl");
+        string tokenFile = Path.Combine(dataDir, "mcp-token.txt");
         string urlBak = File.Exists(urlFile) ? File.ReadAllText(urlFile) : null;
         string auditBak = File.Exists(auditFile) ? File.ReadAllText(auditFile) : null;
+        string tokenBak = File.Exists(tokenFile) ? File.ReadAllText(tokenFile) : null;
 
         Assembly asm = Assembly.LoadFrom(exe);
         srvType = asm.GetType("Zhixingtai.LocalServer");
@@ -469,6 +523,7 @@ class RestLab
         {
             try { srvType.GetMethod("Stop").Invoke(srvObj, null); } catch { }
             try { if (urlBak != null) File.WriteAllText(urlFile, urlBak, new UTF8Encoding(false)); } catch { }
+            try { if (tokenBak != null) File.WriteAllText(tokenFile, tokenBak, new UTF8Encoding(false)); } catch { }
             try { if (auditBak != null) File.WriteAllText(auditFile, auditBak, new UTF8Encoding(false)); else if (File.Exists(auditFile)) File.Delete(auditFile); } catch { }
         }
         Console.WriteLine(fail == 0 ? "ALL PASS" : ("FAILED " + fail));

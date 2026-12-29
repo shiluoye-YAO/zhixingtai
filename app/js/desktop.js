@@ -134,6 +134,17 @@
     } else if (msg.indexOf('statejson|') === 0) {
       const raw = msg.slice(10);
       if (pending.state) { const cb = pending.state; pending.state = null; try { cb(raw || null); } catch (_) { } }
+    } else if (msg.indexOf('mcprotated|') === 0) {
+      /* v5.89：外壳换完令牌，把新的 MCP / 审计 / 配置地址一起带回来 */
+      const p = msg.split('|');
+      const first = p[1] || '';
+      const bad = first.charAt(0) === '!';
+      if (!bad && first) {
+        window.ZXT_MCP_URL = first;
+        window.ZXT_MCP_AUDIT = p[2] || '';
+        window.ZXT_MCP_CONFIG = p[3] || '';
+      }
+      if (pending.rotate) { const cb = pending.rotate; pending.rotate = null; try { cb(bad ? { ok: false, error: first.slice(1) } : { ok: true }); } catch (_) { } }
     } else if (msg.indexOf('keyvault|') === 0) {
       const raw = msg.slice(9);
       if (pending.keys) { const cb = pending.keys; pending.keys = null; try { cb(raw); } catch (_) { } }
@@ -493,6 +504,8 @@
     /* 窗口置顶：托盘里也有，这里给底部一句话和设置页共用 */
     toggleTopMost: function () { send('pin'); },
     queryTopMost: function () { send('pin?'); },
+    /* 换一个本地接口令牌（v5.89）：外壳换完把新地址回传，window.ZXT_MCP_* 跟着更新 */
+    rotateMcpToken: function (cb) { pending.rotate = cb || null; send('mcprotate'); },
     /* 今日小窗：缩到屏幕右下角，只留此刻和今天时间线 */
     mini: function () { send('mini'); },
     /* 磁盘上的自动备份 */

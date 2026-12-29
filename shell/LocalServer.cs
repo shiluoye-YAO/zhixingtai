@@ -29,7 +29,21 @@ internal class LocalServer
 
 	private static readonly object AuditLock = new object();
 
-	private const string ApiVersion = "5.88";
+	private static readonly object TokenLock = new object();
+
+	/* v5.89：写接口限流（令牌桶）。突发可连发 WriteBurst 次，之后每秒补回 WritePerSec 次；
+	   只限写（REST 非 GET + MCP 写工具），读接口不限。只监听 127.0.0.1，防的是脚本 / AI 打转猛写。 */
+	private const int WriteBurst = 120;
+
+	private const double WritePerSec = 40.0;
+
+	private readonly object writeRateLock = new object();
+
+	private double writeTokens = WriteBurst;
+
+	private DateTime writeRateAt = DateTime.UtcNow;
+
+	private const string ApiVersion = "5.89";
 
 	/* v5.87：/api 与 /mcp 的请求体上限（4 MB）；超过直接 413，不去分配超大缓冲区 */
 	private const int MaxApiBody = 4194304;
@@ -144,6 +158,16 @@ internal class LocalServer
 		McpReadOnly = LoadMcpReadOnly();
 	}
 
+	private static string NewMcpToken()
+	{
+		byte[] array = new byte[24];
+		using (RNGCryptoServiceProvider rNGCryptoServiceProvider = new RNGCryptoServiceProvider())
+		{
+			rNGCryptoServiceProvider.GetBytes(array);
+		}
+		return BitConverter.ToString(array).Replace("-", "").ToLowerInvariant();
+	}
+
 	private static string LoadMcpToken()
 	{
 		try
@@ -159,12 +183,7 @@ internal class LocalServer
 					return text2;
 				}
 			}
-			byte[] array = new byte[24];
-			using (RNGCryptoServiceProvider rNGCryptoServiceProvider = new RNGCryptoServiceProvider())
-			{
-				rNGCryptoServiceProvider.GetBytes(array);
-			}
-			string text3 = BitConverter.ToString(array).Replace("-", "").ToLowerInvariant();
+			string text3 = NewMcpToken();
 			File.WriteAllText(path, text3, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 			return text3;
 		}
@@ -172,6 +191,54 @@ internal class LocalServer
 		{
 			return Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
 		}
+	}
+
+	/* v5.89：设置页「换一个令牌」调这个 —— 立刻换新令牌、旧令牌马上失效，
+	   同时刷新 mcp-token.txt 和 mcp-url.txt（zxt 命令行每次启动都读 mcp-url.txt，自动跟着换）。 */
+	public string RotateToken()
+	{
+		lock (TokenLock)
+		{
+			string token = NewMcpToken();
+			string dir = McpDataDir();
+			Directory.CreateDirectory(dir);
+			File.WriteAllText(Path.Combine(dir, "mcp-token.txt"), token, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+			McpToken = token;
+			try
+			{
+				File.WriteAllText(McpUrlFile, McpUrl, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+			}
+			catch
+			{
+			}
+			return token;
+		}
+	}
+
+	/* v5.89：写接口令牌桶，一次写消耗 1 个令牌；不够就 false（REST 回 429，MCP 写工具回 isError） */
+	private bool AllowWrite()
+	{
+		lock (writeRateLock)
+		{
+			DateTime now = DateTime.UtcNow;
+			double add = (now - writeRateAt).TotalSeconds * WritePerSec;
+			if (add > 0.0)
+			{
+				writeTokens = Math.Min(WriteBurst, writeTokens + add);
+				writeRateAt = now;
+			}
+			if (writeTokens >= 1.0)
+			{
+				writeTokens -= 1.0;
+				return true;
+			}
+			return false;
+		}
+	}
+
+	private static string WriteLimitText()
+	{
+		return "写操作太频繁：写接口每秒最多 " + (int)WritePerSec + " 次（短时可连发 " + WriteBurst + " 次），稍后再试";
 	}
 
 	public int Start()
@@ -1717,7 +1784,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.88\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.89\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}
@@ -1834,6 +1901,15 @@ internal class LocalServer
 					AuditMcp(text3, ok: false, 0, text4);
 					string resultJson = "{\"content\":[{\"type\":\"text\",\"text\":" + javaScriptSerializer.Serialize(text4) + "}],\"isError\":true}";
 					McpOk(s, idJson, resultJson);
+					break;
+				}
+				/* v5.89：MCP 写工具同样受限流约束（和 REST 写接口共用一个令牌桶） */
+				if (IsMcpWriteTool(text3) && !AllowWrite())
+				{
+					string limitMsg = WriteLimitText() + "。";
+					AuditMcp(text3, ok: false, 0, limitMsg);
+					string resultJsonLimit = "{\"content\":[{\"type\":\"text\",\"text\":" + javaScriptSerializer.Serialize(limitMsg) + "}],\"isError\":true}";
+					McpOk(s, idJson, resultJsonLimit);
 					break;
 				}
 				string arg = "{}";
@@ -2134,6 +2210,12 @@ internal class LocalServer
 		if (!isGet && McpReadOnly)
 		{
 			RestError(s, 403, "Forbidden", "只读模式已开启，这次没有改数据。要允许写入，在设置里关掉「只读模式」");
+			return;
+		}
+		/* v5.89：写接口限流，超了 429 + Retry-After: 1（GET 不限） */
+		if (!isGet && !AllowWrite())
+		{
+			RestRateLimited(s);
 			return;
 		}
 		if (head.Length == 0)
@@ -2524,14 +2606,31 @@ internal class LocalServer
 		Write(s, code, status, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), extra);
 	}
 
+	private static void RestRateLimited(NetworkStream s)
+	{
+		JavaScriptSerializer ser = new JavaScriptSerializer();
+		string json = "{\"ok\":false,\"error\":" + ser.Serialize(WriteLimitText()) + ",\"retryAfter\":1}";
+		Dictionary<string, string> extra = new Dictionary<string, string>();
+		extra["X-Zxt-Api"] = "1";
+		extra["X-Zxt-Version"] = ApiVersion;
+		extra["Retry-After"] = "1";
+		Write(s, 429, "Too Many Requests", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), extra);
+	}
+
 	private string ApiIndexJson()
 	{
 		JavaScriptSerializer ser = new JavaScriptSerializer();
 		Dictionary<string, object> doc = new Dictionary<string, object>();
 		doc["name"] = "zhixingtai-rest";
 		doc["version"] = ApiVersion;
-		doc["auth"] = "令牌和 MCP 共用：?t=<令牌>，或请求头 Authorization: Bearer <令牌>，或 X-Zxt-Token: <令牌>";
+		doc["auth"] = "令牌和 MCP 共用：?t=<令牌>，或请求头 Authorization: Bearer <令牌>，或 X-Zxt-Token: <令牌>；设置 → AI 工具接入 可「换一个令牌」";
 		doc["readOnly"] = McpReadOnly;
+		doc["rateLimit"] = new Dictionary<string, object>
+		{
+			{ "writesPerSecond", (int)WritePerSec },
+			{ "writeBurst", WriteBurst },
+			{ "scope", "只限写接口（POST/PATCH/PUT/DELETE 和 MCP 写工具）；读接口不限；超了返回 429 + Retry-After: 1" }
+		};
 		doc["docs"] = new Dictionary<string, object> { { "openapi", "/api/openapi.json" } };
 		doc["note"] = "成功直接返回数据 JSON；失败返回 HTTP 4xx/5xx + {\"ok\":false,\"error\":\"原因\"}。只监听 127.0.0.1。";
 		List<object> eps = new List<object>();
@@ -2556,7 +2655,7 @@ internal class LocalServer
 		Dictionary<string, object> info = new Dictionary<string, object>();
 		info["title"] = "知行台本地 REST API";
 		info["version"] = ApiVersion;
-		info["description"] = "知行台桌面版内置的本地接口，只监听 127.0.0.1。令牌与 MCP 相同：?t=<令牌>、Authorization: Bearer <令牌> 或 X-Zxt-Token: <令牌>。";
+		info["description"] = "知行台桌面版内置的本地接口，只监听 127.0.0.1。令牌与 MCP 相同：?t=<令牌>、Authorization: Bearer <令牌> 或 X-Zxt-Token: <令牌>，可在设置里换新。写接口限流：每秒最多 40 次、短时可连发 120 次，超了返回 429 + Retry-After: 1；读接口不限。";
 		root["info"] = info;
 		List<object> servers = new List<object>();
 		servers.Add(new Dictionary<string, object> { { "url", "http://127.0.0.1:" + Port + "/api" } });
@@ -2588,6 +2687,10 @@ internal class LocalServer
 			Dictionary<string, object> responses = new Dictionary<string, object>();
 			responses["200"] = new Dictionary<string, object> { { "description", "成功，直接返回数据 JSON" } };
 			responses["400"] = new Dictionary<string, object> { { "description", "参数不对或处理失败：{\"ok\":false,\"error\":\"…\"}" } };
+			if (r.Method != "GET")
+			{
+				responses["429"] = new Dictionary<string, object> { { "description", "写操作太频繁（每秒最多 40 次、短时可连发 120 次）：{\"ok\":false,\"error\":\"…\",\"retryAfter\":1}，带 Retry-After: 1" } };
+			}
 			op["responses"] = responses;
 			item[r.Method.ToLowerInvariant()] = op;
 		}

@@ -114,6 +114,7 @@
       ok('MCP 审计已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_AUDIT, window.ZXT_MCP_AUDIT ? '已开启' : '网页版不提供');
       ok('MCP 只读配置已注入', !window.ZXT_DESKTOP || !!window.ZXT_MCP_CONFIG, window.ZXT_MCP_CONFIG ? '已开启' : '网页版不提供');
       ok('MCP stdio 已注入', !window.ZXT_DESKTOP || /mcp-stdio\.ps1$/i.test(window.ZXT_MCP_STDIO || ''), window.ZXT_MCP_STDIO || '网页版不提供');
+      ok('桌面桥：换令牌入口', !window.ZXT_DESKTOP || !!(window.ZxtDesk && typeof window.ZxtDesk.rotateMcpToken === 'function'), 'rotateMcpToken');
     } catch (e) { ok('本地 API', false, e.message); }
 
     try {
@@ -346,6 +347,21 @@
       ok('四象限分格：高优先逾期在重要·紧急', mHtml.indexOf('高优先逾期') > 0 && mHtml.indexOf('高优先逾期') < mHtml.indexOf('重要 · 不紧急'), '按判定规则落格');
       ok('四象限分格：低优先逾期在紧急·不重要', mHtml.indexOf('低优先逾期') > mHtml.indexOf('紧急 · 不重要'), '按判定规则落格');
     } catch (e) { ok('紧急度与四象限', false, e.message); }
+
+    try {
+      ok('任务分段：超过 300 条每段 60 张', ViewStudy.pageSize(500) === 60 && ViewStudy.pageSize(300) === 120, ViewStudy.pageSize(500) + ' / ' + ViewStudy.pageSize(300));
+      const ch = ViewStudy.cardHtml({ id: 'x', title: '自检卡片', course: '测试', priority: 0, status: 'todo', due: '2026-12-20', est: 30 }, { pri: { 0: ['高', 'danger'], 1: ['中', 'warn'], 2: ['低', 'ok'] }, iso: '2026-12-29', nextBlock: {} });
+      ok('单张任务卡片可单独渲染', ch.indexOf('自检卡片') >= 0 && ch.indexOf('逾期 9 天') >= 0 && ch.indexOf('undefined') < 0, '含标题和逾期天数');
+      const bak = DB.state.tasks, bakQ = ViewStudy._q, bakC = ViewStudy._course, bakP = ViewStudy._pri;
+      let bh = '';
+      try {
+        ViewStudy._q = ''; ViewStudy._course = ''; ViewStudy._pri = '';
+        DB.state.tasks = Array.from({ length: 90 }, (_, i) => ({ id: 'st' + i, title: '自检任务' + i, course: '测试', priority: 1, status: 'todo', due: '', est: 30 }));
+        bh = ViewStudy.boardHtml({ 0: ['高', 'danger'], 1: ['中', 'warn'], 2: ['低', 'ok'] }, '2026-12-29');
+      } finally { DB.state.tasks = bak; ViewStudy._q = bakQ; ViewStudy._course = bakC; ViewStudy._pri = bakP; }
+      ok('看板每列最多 60 张', (bh.match(/class="kb-card /g) || []).length === 60 && bh.indexOf('还有 30 个没画出来') >= 0 && bh.indexOf('task.toList') >= 0, '90 条只画 60 张 + 去清单按钮');
+      ok('任务续载入口在', typeof ViewStudy.loadMore === 'function' && typeof ViewStudy.actions['task.more'] === 'function' && typeof ViewStudy.bindManualDrag === 'function', 'loadMore / task.more / bindManualDrag');
+    } catch (e) { ok('任务分段渲染', false, e.message); }
 
     try {
       const clean = Health.report({ settings: { focusMin: 25 }, tasks: [] }, '2026-12-27');

@@ -109,72 +109,10 @@ const ViewStudy = {
       return (a.priority ?? 1) - (b.priority ?? 1);
     });
 
-    const shown = list.slice(0, Math.max(40, Number(this._limit) || 120));
-    const cards = shown.map(t => {
-      const p = pri[t.priority] || pri[1];
-      const od = t.due && t.status !== 'done' && t.due < iso;
-      const dd = t.due ? U.diffDays(t.due, iso) : null;
-      const dueCls = !t.due || t.status === 'done' ? '' : od ? 'danger' : dd === 0 ? 'warn' : dd === 1 ? 'accent' : '';
-      const dueTxt = !t.due ? '' : od ? `逾期 ${-dd} 天` : dd === 0 ? '今天' : dd === 1 ? '明天' : U.fmtShort(t.due);
-      const dueLabel = !t.due ? '' : od
-        ? `${dueTxt}${t.dueTime ? ' · 原定 ' + t.dueTime : ''}`
-        : `${dueTxt}${t.dueTime ? ' ' + t.dueTime + ' 截止' : '截止'}`;
-      const dueTip = t.due ? `截止 ${t.due}${t.dueTime ? ' ' + t.dueTime : ''}` : '';
-      const stepDone = (t.steps || []).filter(s => s.done).length;
-      const pre = t.after ? DB.state.tasks.find(x => x.id === t.after) : null;
-      const blocked = pre && pre.status !== 'done' && t.status !== 'done';
-      const nb = nextBlock[t.id];
-      return `<div class="task-card ${t.status === 'done' ? 'done' : ''} ${this._sel.indexOf(t.id) >= 0 ? 'picked' : ''} ${this._bulk ? 'picking' : ''} ${this._manual ? 'drag-on' : ''}"
-        data-id="${t.id}" ${this._manual ? 'draggable="true"' : ''}>
-        ${this._bulk ? `<label class="bulk-pick"><input type="checkbox" data-act="task.pick" data-id="${t.id}" ${this._sel.indexOf(t.id) >= 0 ? 'checked' : ''}></label>` : ''}
-        <div class="tt">
-          <button type="button" class="chk ${t.status === 'done' ? 'on' : ''}" data-act="task.done" data-id="${t.id}" aria-pressed="${t.status === 'done' ? 'true' : 'false'}" aria-label="${t.status === 'done' ? '标记任务为未完成' : '标记任务完成'}">✓</button>
-          <b class="task-title" data-act="task.edit" data-id="${t.id}" title="点一下改这条任务">${U.esc(t.title)}</b>
-          <button class="icon-btn" data-act="task.focus" data-id="${t.id}" title="就做这一件，开一个专注" aria-label="就做这一件，开一个专注">▶</button>
-          <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑" aria-label="编辑">✎</button>
-        </div>
-        <div class="meta">
-          <span class="tag course-tag" data-act="task.courseFilter" data-course="${U.esc(t.course || '通用')}" title="点一下只看这门课" style="--cc:${U.courseColor(t.course || '通用')}">${U.esc(t.course || '通用')}</span>
-          ${t.repeat ? `<span class="tag" title="完成这条后自动生成下一条；点「跳过一次」可顺延一个周期">🔁 ${t.repeat === 'daily' ? '每天' : t.repeat === 'weekdays' ? '工作日' : t.repeat === 'weekly' ? '每周' : t.repeat === 'biweekly' ? '每两周' : '每月'}${t.repeatUntil ? ' · 到 ' + U.fmtShort(t.repeatUntil) : ''}</span>` : ''}
-          ${t.start && t.start > U.todayISO() && t.status !== 'done' ? `<span class="tag" title="还没到开始日，不会排进日历">⏳ ${U.fmtShort(t.start)} 起</span>` : ''}
-          ${blocked ? `<span class="tag warn" data-act="task.edit" data-id="${pre.id}" title="点一下打开前置任务">🔗 等「${U.esc(pre.title)}」</span>` : ''}
-          ${t.desc ? `<span class="tag" data-act="task.desc" data-id="${t.id}" title="点开看老师的具体要求">📄 要求</span>` : ''}
-          ${(t.links || []).length ? `<span class="tag" data-act="task.links" data-id="${t.id}" title="点开相关链接">🔗 ${t.links.length} 个链接</span>` : ''}
-          ${(t.attachments || []).length ? `<span class="tag" data-act="task.files" data-id="${t.id}" title="点开附件：课件、数据、模板都在这儿">📎 ${t.attachments.length} 个附件</span>` : ''}
-          ${t.reviewLevel ? `<span class="tag ok" title="间隔回顾第 ${t.reviewLevel} 轮：完成后自动排下一轮">🔁 回顾 ${t.reviewLevel}</span>` : ''}
-          <span class="tag ${p[1]} prio-chip" data-act="task.prio" data-id="${t.id}" title="点一下换优先级：高 → 中 → 低">${p[0]}优先</span>
-          <span>预计 ${U.fmtDur(t.est)}</span>
-          ${Number(t.spent) > 0 ? `<span class="tag ${t.spent >= t.est ? 'ok' : 'accent'}">已专注 ${U.fmtDur(t.spent)}</span>` : ''}
-          ${t.status !== 'done' && Number(t.est) > 0 && Number(t.spent) > Number(t.est) + 5 ? `<span class="tag warn" data-act="task.calibrate" data-id="${t.id}" title="点一下把预计改成实际已用，自动排期会按新的时长重算">超预估 ${U.fmtDur(Number(t.spent) - Number(t.est))}，点这里改估时</span>` : ''}
-          ${t.due ? `<span class="tag ${dueCls}" title="${dueTip}">${dueLabel}</span>` : '<span class="muted">未设截止</span>'}
-          ${t.remindBefore && t.dueTime && t.status !== 'done' ? `<span class="tag" title="截止前会弹一次提醒">⏰ 提前 ${U.fmtDur(t.remindBefore)}</span>` : ''}
-          ${t.prefer && t.status !== 'done' ? `<span class="tag" title="自动排期会先挑这段时间">${t.prefer === 'morning' ? '上午' : t.prefer === 'afternoon' ? '下午' : '晚上'}优先</span>` : ''}
-          ${nb && t.status !== 'done' ? `<span class="tag next-slot" data-act="task.jump" data-date="${nb.date}" title="点一下去日历看这个时段">📅 ${U.fmtShort(nb.date)} ${nb.start}</span>` : ''}
-          ${t.status === 'doing' ? '<span class="tag ok">进行中</span>' : ''}
-          ${t.pomodoro ? `<span class="tag">🍅 ${t.pomodoro}</span>` : ''}
-          ${t.remindAt && t.status !== 'done' ? `<span class="tag warn" data-act="task.edit" data-id="${t.id}" title="点一下改提醒时间">⏰ ${U.fmtShort(String(t.remindAt).slice(0, 10))} ${String(t.remindAt).slice(11, 16)}</span>` : ''}
-        </div>
-        ${Number(t.spent) > 0 ? `<div class="task-pg" title="已专注 ${U.fmtDur(t.spent)} / 预计 ${U.fmtDur(t.est)}"><i class="${t.spent >= t.est ? 'over' : ''}" style="width:${Math.min(100, Math.round(t.spent / (t.est || 60) * 100))}%"></i></div>` : ''}
-        ${(t.steps || []).length ? `<div class="step-pg" title="${stepDone}/${t.steps.length} 步完成"><i style="width:${Math.round(stepDone / t.steps.length * 100)}%"></i></div>
-        <div class="steps">
-          ${t.steps.map((s, i) => `<div class="step ${s.done ? 'done' : ''}">
-            <button type="button" class="bx ${s.done ? 'on' : ''}" data-act="task.step" data-id="${t.id}" data-i="${i}" aria-pressed="${s.done ? 'true' : 'false'}" aria-label="${s.done ? '把这一步改回未完成' : '完成这一步'}：${U.esc(s.t)}">✓</button>
-            <span>${U.esc(s.t)}</span></div>`).join('')}
-          <div class="small muted" style="padding-left:21px">${stepDone}/${t.steps.length} 步完成</div>
-        </div>` : ''}
-        <div class="row" style="gap:7px;margin-top:2px">
-          ${t.status === 'done' ? `<button class="btn btn-sm" data-act="task.again" data-id="${t.id}" title="按这条再建一个，截止日顺延一周">🔁 再来一次</button>` : ''}
-          ${t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.pomo" data-id="${t.id}">＋1 番茄</button>` : ''}
-          ${t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.snooze" data-id="${t.id}" title="截止日和安排整体往后挪一天">⏭ 推一天</button>` : ''}
-          ${t.repeat && t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.skipRepeat" data-id="${t.id}" title="这次不做了，直接跳到下一个周期，其他设置不变">⤼ 跳过一次</button>` : ''}
-          ${t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.estimate" data-id="${t.id}" title="让模型看一眼，估要多久、拆成几步">⏱ 估时/拆步</button>` : ''}
-          ${t.status === 'todo' ? `<button class="btn btn-sm" data-act="task.start" data-id="${t.id}">开始</button>` : ''}
-          ${t.status === 'doing' ? `<button class="btn btn-sm" data-act="task.pause" data-id="${t.id}">暂停</button>` : ''}
-          <div class="spacer"></div>
-          <button class="icon-btn" data-act="task.del" data-id="${t.id}" title="删除任务" aria-label="删除任务">✕</button>
-        </div>
-      </div>`;
-    }).join('');
+    const shown = list.slice(0, Math.max(40, Number(this._limit) || this.pageSize(list.length)));
+    const ctx = { pri, iso, nextBlock };
+    this._cardCtx = ctx;
+    const cards = shown.map(t => this.cardHtml(t, ctx)).join('');
 
     // 课程维度统计
     const byCourse = {};
@@ -276,8 +214,8 @@ const ViewStudy = {
             <button class="btn btn-sm" data-act="task.bulkClear">清空选择</button>
           </div>
         </div>` : ''}
-        ${this._layout === 'board' ? this.boardHtml(pri, iso) : this._layout === 'matrix' ? this.matrixHtml(list, iso) : (list.length ? `<div class="grid" style="gap:11px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));align-items:start">${cards}</div>
-          ${list.length > shown.length ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn" data-act="task.more">继续显示（还有 ${list.length - shown.length} 条）</button></div>` : ''}`
+        ${this._layout === 'board' ? this.boardHtml(pri, iso) : this._layout === 'matrix' ? this.matrixHtml(list, iso) : (list.length ? `<div class="grid task-grid" style="gap:11px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));align-items:start">${cards}</div>
+          ${list.length > shown.length ? `<div class="task-more" id="taskMore"><span class="small muted">已显示 ${shown.length} / ${list.length} 条</span><button class="btn" data-act="task.more">继续显示（还有 ${list.length - shown.length} 条）</button></div>` : ''}`
           : `<div class="empty"><b>没有任务</b>把作业、论文、要交的东西拆成 25–60 分钟的小块，系统才好帮你排期</div>`)}
       </div>
 
@@ -290,6 +228,144 @@ const ViewStudy = {
         </div>
       </div>
     </div>`;
+  },
+
+  /* v5.89：任务多时分段画 —— 超过 300 条时每段 60 张（先少画、滚到底自动续），少的时候仍一次 120 张 */
+  pageSize(total) { return total > 300 ? 60 : 120; },
+
+  /* 单张任务卡片（从 render() 里拆出来：续载时只拼新卡片，不整页重绘） */
+  cardHtml(t, ctx) {
+    const c = ctx || this._cardCtx || {};
+    const pri = c.pri || { 0: ['高', 'danger'], 1: ['中', 'warn'], 2: ['低', 'ok'] };
+    const iso = c.iso || U.todayISO();
+    const nextBlock = c.nextBlock || {};
+    const p = pri[t.priority] || pri[1];
+    const od = t.due && t.status !== 'done' && t.due < iso;
+    const dd = t.due ? U.diffDays(t.due, iso) : null;
+    const dueCls = !t.due || t.status === 'done' ? '' : od ? 'danger' : dd === 0 ? 'warn' : dd === 1 ? 'accent' : '';
+    const dueTxt = !t.due ? '' : od ? `逾期 ${-dd} 天` : dd === 0 ? '今天' : dd === 1 ? '明天' : U.fmtShort(t.due);
+    const dueLabel = !t.due ? '' : od
+      ? `${dueTxt}${t.dueTime ? ' · 原定 ' + t.dueTime : ''}`
+      : `${dueTxt}${t.dueTime ? ' ' + t.dueTime + ' 截止' : '截止'}`;
+    const dueTip = t.due ? `截止 ${t.due}${t.dueTime ? ' ' + t.dueTime : ''}` : '';
+    const stepDone = (t.steps || []).filter(s => s.done).length;
+    const pre = t.after ? DB.state.tasks.find(x => x.id === t.after) : null;
+    const blocked = pre && pre.status !== 'done' && t.status !== 'done';
+    const nb = nextBlock[t.id];
+    return `<div class="task-card ${t.status === 'done' ? 'done' : ''} ${this._sel.indexOf(t.id) >= 0 ? 'picked' : ''} ${this._bulk ? 'picking' : ''} ${this._manual ? 'drag-on' : ''}"
+      data-id="${t.id}" ${this._manual ? 'draggable="true"' : ''}>
+      ${this._bulk ? `<label class="bulk-pick"><input type="checkbox" data-act="task.pick" data-id="${t.id}" ${this._sel.indexOf(t.id) >= 0 ? 'checked' : ''}></label>` : ''}
+      <div class="tt">
+        <button type="button" class="chk ${t.status === 'done' ? 'on' : ''}" data-act="task.done" data-id="${t.id}" aria-pressed="${t.status === 'done' ? 'true' : 'false'}" aria-label="${t.status === 'done' ? '标记任务为未完成' : '标记任务完成'}">✓</button>
+        <b class="task-title" data-act="task.edit" data-id="${t.id}" title="点一下改这条任务">${U.esc(t.title)}</b>
+        <button class="icon-btn" data-act="task.focus" data-id="${t.id}" title="就做这一件，开一个专注" aria-label="就做这一件，开一个专注">▶</button>
+        <button class="icon-btn" data-act="task.edit" data-id="${t.id}" title="编辑" aria-label="编辑">✎</button>
+      </div>
+      <div class="meta">
+        <span class="tag course-tag" data-act="task.courseFilter" data-course="${U.esc(t.course || '通用')}" title="点一下只看这门课" style="--cc:${U.courseColor(t.course || '通用')}">${U.esc(t.course || '通用')}</span>
+        ${t.repeat ? `<span class="tag" title="完成这条后自动生成下一条；点「跳过一次」可顺延一个周期">🔁 ${t.repeat === 'daily' ? '每天' : t.repeat === 'weekdays' ? '工作日' : t.repeat === 'weekly' ? '每周' : t.repeat === 'biweekly' ? '每两周' : '每月'}${t.repeatUntil ? ' · 到 ' + U.fmtShort(t.repeatUntil) : ''}</span>` : ''}
+        ${t.start && t.start > U.todayISO() && t.status !== 'done' ? `<span class="tag" title="还没到开始日，不会排进日历">⏳ ${U.fmtShort(t.start)} 起</span>` : ''}
+        ${blocked ? `<span class="tag warn" data-act="task.edit" data-id="${pre.id}" title="点一下打开前置任务">🔗 等「${U.esc(pre.title)}」</span>` : ''}
+        ${t.desc ? `<span class="tag" data-act="task.desc" data-id="${t.id}" title="点开看老师的具体要求">📄 要求</span>` : ''}
+        ${(t.links || []).length ? `<span class="tag" data-act="task.links" data-id="${t.id}" title="点开相关链接">🔗 ${t.links.length} 个链接</span>` : ''}
+        ${(t.attachments || []).length ? `<span class="tag" data-act="task.files" data-id="${t.id}" title="点开附件：课件、数据、模板都在这儿">📎 ${t.attachments.length} 个附件</span>` : ''}
+        ${t.reviewLevel ? `<span class="tag ok" title="间隔回顾第 ${t.reviewLevel} 轮：完成后自动排下一轮">🔁 回顾 ${t.reviewLevel}</span>` : ''}
+        <span class="tag ${p[1]} prio-chip" data-act="task.prio" data-id="${t.id}" title="点一下换优先级：高 → 中 → 低">${p[0]}优先</span>
+        <span>预计 ${U.fmtDur(t.est)}</span>
+        ${Number(t.spent) > 0 ? `<span class="tag ${t.spent >= t.est ? 'ok' : 'accent'}">已专注 ${U.fmtDur(t.spent)}</span>` : ''}
+        ${t.status !== 'done' && Number(t.est) > 0 && Number(t.spent) > Number(t.est) + 5 ? `<span class="tag warn" data-act="task.calibrate" data-id="${t.id}" title="点一下把预计改成实际已用，自动排期会按新的时长重算">超预估 ${U.fmtDur(Number(t.spent) - Number(t.est))}，点这里改估时</span>` : ''}
+        ${t.due ? `<span class="tag ${dueCls}" title="${dueTip}">${dueLabel}</span>` : '<span class="muted">未设截止</span>'}
+        ${t.remindBefore && t.dueTime && t.status !== 'done' ? `<span class="tag" title="截止前会弹一次提醒">⏰ 提前 ${U.fmtDur(t.remindBefore)}</span>` : ''}
+        ${t.prefer && t.status !== 'done' ? `<span class="tag" title="自动排期会先挑这段时间">${t.prefer === 'morning' ? '上午' : t.prefer === 'afternoon' ? '下午' : '晚上'}优先</span>` : ''}
+        ${nb && t.status !== 'done' ? `<span class="tag next-slot" data-act="task.jump" data-date="${nb.date}" title="点一下去日历看这个时段">📅 ${U.fmtShort(nb.date)} ${nb.start}</span>` : ''}
+        ${t.status === 'doing' ? '<span class="tag ok">进行中</span>' : ''}
+        ${t.pomodoro ? `<span class="tag">🍅 ${t.pomodoro}</span>` : ''}
+        ${t.remindAt && t.status !== 'done' ? `<span class="tag warn" data-act="task.edit" data-id="${t.id}" title="点一下改提醒时间">⏰ ${U.fmtShort(String(t.remindAt).slice(0, 10))} ${String(t.remindAt).slice(11, 16)}</span>` : ''}
+      </div>
+      ${Number(t.spent) > 0 ? `<div class="task-pg" title="已专注 ${U.fmtDur(t.spent)} / 预计 ${U.fmtDur(t.est)}"><i class="${t.spent >= t.est ? 'over' : ''}" style="width:${Math.min(100, Math.round(t.spent / (t.est || 60) * 100))}%"></i></div>` : ''}
+      ${(t.steps || []).length ? `<div class="step-pg" title="${stepDone}/${t.steps.length} 步完成"><i style="width:${Math.round(stepDone / t.steps.length * 100)}%"></i></div>
+      <div class="steps">
+        ${t.steps.map((s, i) => `<div class="step ${s.done ? 'done' : ''}">
+          <button type="button" class="bx ${s.done ? 'on' : ''}" data-act="task.step" data-id="${t.id}" data-i="${i}" aria-pressed="${s.done ? 'true' : 'false'}" aria-label="${s.done ? '把这一步改回未完成' : '完成这一步'}：${U.esc(s.t)}">✓</button>
+          <span>${U.esc(s.t)}</span></div>`).join('')}
+        <div class="small muted" style="padding-left:21px">${stepDone}/${t.steps.length} 步完成</div>
+      </div>` : ''}
+      <div class="row" style="gap:7px;margin-top:2px">
+        ${t.status === 'done' ? `<button class="btn btn-sm" data-act="task.again" data-id="${t.id}" title="按这条再建一个，截止日顺延一周">🔁 再来一次</button>` : ''}
+        ${t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.pomo" data-id="${t.id}">＋1 番茄</button>` : ''}
+        ${t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.snooze" data-id="${t.id}" title="截止日和安排整体往后挪一天">⏭ 推一天</button>` : ''}
+        ${t.repeat && t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.skipRepeat" data-id="${t.id}" title="这次不做了，直接跳到下一个周期，其他设置不变">⤼ 跳过一次</button>` : ''}
+        ${t.status !== 'done' ? `<button class="btn btn-sm" data-act="task.estimate" data-id="${t.id}" title="让模型看一眼，估要多久、拆成几步">⏱ 估时/拆步</button>` : ''}
+        ${t.status === 'todo' ? `<button class="btn btn-sm" data-act="task.start" data-id="${t.id}">开始</button>` : ''}
+        ${t.status === 'doing' ? `<button class="btn btn-sm" data-act="task.pause" data-id="${t.id}">暂停</button>` : ''}
+        <div class="spacer"></div>
+        <button class="icon-btn" data-act="task.del" data-id="${t.id}" title="删除任务" aria-label="删除任务">✕</button>
+      </div>
+    </div>`;
+  },
+
+  /* v5.89：只把下一段卡片插到网格末尾，不重绘整页（滚动位置、展开状态都不丢） */
+  loadMore() {
+    const list = this._listCache || [];
+    const grid = document.querySelector('.task-grid');
+    if (!grid) { App.render(); return; }
+    const cur = grid.querySelectorAll('.task-card').length;
+    const step = this.pageSize(list.length);
+    const next = list.slice(cur, cur + step);
+    if (!next.length) return;
+    grid.insertAdjacentHTML('beforeend', next.map(t => this.cardHtml(t)).join(''));
+    this._limit = cur + next.length;
+    const box = document.querySelector('#taskMore');
+    if (box) {
+      if (this._limit >= list.length) box.remove();
+      else box.innerHTML = `<span class="small muted">已显示 ${this._limit} / ${list.length} 条</span><button class="btn" data-act="task.more">继续显示（还有 ${list.length - this._limit} 条）</button>`;
+    }
+    if (this._manual) this.bindManualDrag();
+  },
+
+  /* 手动排序的拖拽绑定：后加的卡片也能拖（重复调用不会重复绑） */
+  bindManualDrag() {
+    const cards = [...document.querySelectorAll('.task-card')];
+    let dragId = null;
+    const clearMarks = () => document.querySelectorAll('.task-card.over-top,.task-card.over-bot')
+      .forEach(x => x.classList.remove('over-top', 'over-bot'));
+    cards.forEach(c => {
+      if (c.dataset.dragBound === '1') return;
+      c.dataset.dragBound = '1';
+      c.addEventListener('dragstart', e => {
+        dragId = c.dataset.id;
+        c.classList.add('dragging');
+        try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); } catch (_) { }
+      });
+      c.addEventListener('dragend', () => { c.classList.remove('dragging'); clearMarks(); dragId = null; });
+      c.addEventListener('dragover', e => {
+        if (!dragId || c.dataset.id === dragId) return;
+        e.preventDefault();
+        const r = c.getBoundingClientRect();
+        const below = e.clientY > r.top + r.height / 2;
+        c.classList.toggle('over-bot', below);
+        c.classList.toggle('over-top', !below);
+      });
+      c.addEventListener('dragleave', () => c.classList.remove('over-top', 'over-bot'));
+      c.addEventListener('drop', e => {
+        e.preventDefault();
+        if (!dragId || dragId === c.dataset.id) { clearMarks(); return; }
+        const r = c.getBoundingClientRect();
+        const below = e.clientY > r.top + r.height / 2;
+        const ids = [...document.querySelectorAll('.task-card')].map(x => x.dataset.id);
+        ids.splice(ids.indexOf(dragId), 1);
+        ids.splice(ids.indexOf(c.dataset.id) + (below ? 1 : 0), 0, dragId);
+        ids.forEach((id, i) => {
+          const t = DB.state.tasks.find(x => x.id === id);
+          if (t) t.order = (i + 1) * 10;
+        });
+        DB.commit();
+        clearMarks();
+        dragId = null;
+        App.render();
+        U.toast('顺序已记住', 'ok');
+      });
+    });
   },
 
   /* 四象限：按「重要（优先级高）× 紧急（逾期或 2 天内）」自动落位。
@@ -372,11 +448,13 @@ const ViewStudy = {
     };
     const col = (key, label, hint) => {
       const arr = groups[key];
-      const shown = key === 'done' ? arr.slice(0, 12) : arr;
+      /* v5.89：看板列也限量 —— 待做 / 进行中最多 60 张，免得几百条任务时一屏塞满 DOM */
+      const shown = key === 'done' ? arr.slice(0, 12) : arr.slice(0, 60);
       return `<section class="kb-col" data-kb-status="${key}">
         <div class="kb-col-head"><div><b>${label}</b><span>${hint}</span></div><em>${arr.length}</em></div>
         <div class="kb-drop">${shown.length ? shown.map(card).join('') : `<div class="kb-empty">${key === 'done' ? '还没有完成的任务' : key === 'doing' ? '把一张卡拖进来，或点「开始」' : '<button class="btn btn-sm" data-act="task.new">＋ 新建一个任务</button>'}</div>`}</div>
         ${key === 'done' && arr.length > shown.length ? `<div class="small muted kb-more">还有 ${arr.length - shown.length} 个已完成，切回清单看全部</div>` : ''}
+        ${key !== 'done' && arr.length > shown.length ? `<div class="small muted kb-more">还有 ${arr.length - shown.length} 个没画出来（看板每列最多 60 张）<button class="btn btn-sm" data-act="task.toList" style="margin-left:6px">去清单看全部</button></div>` : ''}
       </section>`;
     };
     return `<div class="kb-wrap">
@@ -393,60 +471,32 @@ const ViewStudy = {
         clearTimeout(this._qt);
         this._qt = setTimeout(() => {
           this._q = q.value;
+          this._limit = 0;
           App.renderSoft();
           const again = U.$('#taskQ');
           if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
         }, 220);
       };
-      q.onkeydown = e => { if (e.key === 'Escape') { q.value = ''; this._q = ''; App.renderSoft(); } };
+      q.onkeydown = e => { if (e.key === 'Escape') { q.value = ''; this._q = ''; this._limit = 0; App.renderSoft(); } };
     }
     const cs = U.$('#taskCourse');
-    if (cs) cs.onchange = () => { this._course = cs.value; App.renderSoft(); };
+    if (cs) cs.onchange = () => { this._course = cs.value; this._limit = 0; App.renderSoft(); };
     const ps = U.$('#taskPri');
-    if (ps) ps.onchange = () => { this._pri = ps.value; App.renderSoft(); };
+    if (ps) ps.onchange = () => { this._pri = ps.value; this._limit = 0; App.renderSoft(); };
+    /* v5.89：大列表滚到底自动续载（还有「继续显示」按钮兜底；手动排序时不自动加卡） */
+    if (this._layout === 'list' && !this._manual) {
+      const more = U.$('#taskMore');
+      if (more && typeof IntersectionObserver !== 'undefined') {
+        if (this._moreObs) { try { this._moreObs.disconnect(); } catch (_) { } }
+        this._moreObs = new IntersectionObserver((ents) => {
+          if ((ents || []).some(e => e.isIntersecting)) ViewStudy.actions['task.more']();
+        }, { rootMargin: '320px 0px', threshold: 0 });
+        this._moreObs.observe(more);
+      }
+    }
 
     /* 手动排序：拖卡片换位置，顺序直接写进数据 */
-    if (this._manual) {
-      const cards = [...document.querySelectorAll('.task-card')];
-      let dragId = null;
-      const clearMarks = () => document.querySelectorAll('.task-card.over-top,.task-card.over-bot')
-        .forEach(x => x.classList.remove('over-top', 'over-bot'));
-      cards.forEach(c => {
-        c.addEventListener('dragstart', e => {
-          dragId = c.dataset.id;
-          c.classList.add('dragging');
-          try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); } catch (_) { }
-        });
-        c.addEventListener('dragend', () => { c.classList.remove('dragging'); clearMarks(); dragId = null; });
-        c.addEventListener('dragover', e => {
-          if (!dragId || c.dataset.id === dragId) return;
-          e.preventDefault();
-          const r = c.getBoundingClientRect();
-          const below = e.clientY > r.top + r.height / 2;
-          c.classList.toggle('over-bot', below);
-          c.classList.toggle('over-top', !below);
-        });
-        c.addEventListener('dragleave', () => c.classList.remove('over-top', 'over-bot'));
-        c.addEventListener('drop', e => {
-          e.preventDefault();
-          if (!dragId || dragId === c.dataset.id) { clearMarks(); return; }
-          const r = c.getBoundingClientRect();
-          const below = e.clientY > r.top + r.height / 2;
-          const ids = [...document.querySelectorAll('.task-card')].map(x => x.dataset.id);
-          ids.splice(ids.indexOf(dragId), 1);
-          ids.splice(ids.indexOf(c.dataset.id) + (below ? 1 : 0), 0, dragId);
-          ids.forEach((id, i) => {
-            const t = DB.state.tasks.find(x => x.id === id);
-            if (t) t.order = (i + 1) * 10;
-          });
-          DB.commit();
-          clearMarks();
-          dragId = null;
-          App.render();
-          U.toast('顺序已记住', 'ok');
-        });
-      });
-    }
+    if (this._manual) this.bindManualDrag();
   },
 
   mountBoard() {
@@ -1509,11 +1559,14 @@ const ViewStudy = {
         else U.toast(msg, 'ok');
       }
     },
-    'task.filter': (el) => { ViewStudy._f = el.dataset.f; App.render(); },
-    'task.more': () => { ViewStudy._limit = Math.min(1200, (Number(ViewStudy._limit) || 120) + 240); App.render(); },
+    'task.filter': (el) => { ViewStudy._f = el.dataset.f; ViewStudy._limit = 0; App.render(); },
+    /* v5.89：增量续载（不再整页重绘）；滚到底时 mount 里的 IntersectionObserver 也会调它 */
+    'task.more': () => { ViewStudy.loadMore(); },
+    'task.toList': () => { ViewStudy._layout = 'list'; App.render(); },
     'task.courseFilter': (el) => {
       ViewStudy._course = el.dataset.course || '';
       ViewStudy._f = 'open';
+      ViewStudy._limit = 0;
       App.render();
       U.toast(ViewStudy._course ? `只看「${ViewStudy._course}」的任务` : '显示全部课程', 'ok');
     },
