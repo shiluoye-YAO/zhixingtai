@@ -39,7 +39,7 @@ npm start
 ## 打包
 
 ```bash
-npm run dist:linux     # dist/desktop/Zhixingtai-<版本>-linux-x64.AppImage 与 .tar.gz
+npm run dist:linux     # dist/desktop/Zhixingtai-<版本>-linux-x86_64.AppImage 与 Zhixingtai-<版本>-linux-x64.tar.gz
 npm run dist:mac       # macOS 上跑：dmg + zip（Intel x64 / Apple Silicon arm64）
 npm run dist:mac -- --x64 --arm64
 npm run dist:win       # Windows 上跑：Electron 版 nsis + portable（可选，不是 C# 安装版）
