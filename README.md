@@ -1,6 +1,6 @@
 # 知行台（Zhixingtai）
 
-一个跑在自己电脑上的学习工作台：任务、日程、专注、记账、习惯、倒数日装在同一个窗口里，数据只存本机 `state.json`，不注册、不上传、断网也能用。当前网页层版本 **v5.94**（Windows 外壳同为 5.94；另有 Linux / macOS / Windows 通用的 Electron 跨平台桌面版）。
+一个跑在自己电脑上的学习工作台：任务、日程、专注、记账、习惯、倒数日装在同一个窗口里，数据只存本机 `state.json`，不注册、不上传、断网也能用。当前网页层版本 **v5.95**（Windows 外壳同为 5.95；另有 Linux / macOS / Windows 通用的 Electron 跨平台桌面版）。
 
 ## 它解决什么问题
 
@@ -25,7 +25,7 @@
 - **页面级插件 API（用户脚本）与权限模型**：插件中心内置「用户脚本」面板与代码编辑器——写一段本地 JS 就能用 `Zxt.command(id,title,run,{icon,sub})` 给命令面板加命令（`user.<插件>.<命令>`）、`Zxt.on(事件,fn)` 监听 `task.created` / `task.done` / `event.created` / `note.created` / `habit.checked` / `focus.done` / `state.change` / `app.ready`、`Zxt.style(css)` 注入样式、`Zxt.call(工具,参数)` 调本地 API、`Zxt.storage.get/set/del/keys` 存每插件独立数据、`Zxt.toast/goto/log`；单个插件上限 40 个、代码 60 KB，出错自动撤销它的命令 / 钩子 / 样式并把错误记进 `zxt_plugin_errors_v1`（最多 40 条）。v5.91 起有 9 项细粒度权限（`command/hooks/style/notify/nav/storage/api.read/api.write/dom`）：默认不含写数据与 DOM，编辑器可逐项勾选；未授权写工具时 `Zxt.call` 直接拒绝并点明缺 `api.write`；脚本在严格模式下运行，未授权 `dom` 时 `document/window/globalThis/self/top/parent/frames/localStorage/sessionStorage/indexedDB/fetch/XMLHttpRequest/WebSocket/Function` 全部遮蔽为 `undefined`；卡片上显示权限并在含写数据/DOM 时给出高危提醒。v5.92 起改为**真沙箱**：插件代码放进 `sandbox="allow-scripts"` 的独立 iframe（`app/sandbox.html`）执行，没有同源权限、读不到主页面 DOM / localStorage；沙箱页 CSP 把网络锁死到本机 `/__plugin` 桥，需要返回值的能力（API、存储、DOM 代理）通过同步 XHR 回到主页面 `UserPlugins.bridge` 再做一次权限校验；主页面 CSP 已彻底移除 `'unsafe-eval'`。第三方插件无法绕过权限读数据或改页面
 - **检查更新 / 一键升级（Windows 桌面版）**：设置页多了更新卡片——请求 GitHub Releases 最新版（可用环境变量 `ZHIXINGTAI_UPDATE_API` 改接口地址），比较版本号给出「已是最新 / 有新版本 + 更新说明 + 安装包大小」，v5.91 起更新说明支持 Markdown-lite 渲染（`#` 标题、`-` / `1.` 列表、`**粗体**`、`` `代码` ``、链接自动转义并带 `noopener noreferrer`）；一键升级会自动下载 zip（校验 https 或本机回环地址、最多 6 次跳转、跨域去掉令牌）、解压到 `%TEMP%\zxt-update\stage-<新版本>`（自动剥一层顶层目录、拒绝 `..` 路径、跳过 `__MACOSX` 与 `.DS_Store`、必须含根 `知行台.exe` 与 `app/index.html`、坏 zip 与过小文件明确报错）、生成 `apply-update.ps1` 等旧进程退出后 robocopy 覆盖（先备份、失败自动回滚、最多重试 20 次、结束重启，日志写 `update.log`）；令牌自动从环境变量 / 凭证管理器读取；v5.92 起升级脚本把 robocopy 的「部分复制失败」位（退出码 `& 4`）也当失败处理，备份成功才回滚且回滚用 `/MIR` 镜像还原（删掉新版本多出来的文件），备份不可用时跳过回滚并写日志，不会误删安装目录
 - **安装器 / 卸载器**：`installer/Installer.cs` 是内嵌应用 payload 的 WinForms 单文件安装器（`知行台安装器.exe`）：图形界面可选目录、桌面/开始菜单快捷方式、装完启动；覆盖安装自动备份、失败回滚、不碰 `%LOCALAPPDATA%\Zhixingtai` 用户数据；写入 HKCU「应用和功能」卸载项；支持 `--uninstall [/quiet] [/purge-data]` 与静默安装 `--install [/quiet] [/target=目录] [/no-desktop] [/no-startmenu] [/launch]`。命令行安装/卸载另提供 `tools\install.ps1`、`tools\uninstall.ps1` 与根目录 `安装到本机.cmd`、`卸载知行台.cmd`
-- **跨平台桌面版（v5.94，Linux / macOS / Windows）**：`desktop/` 是 Electron 45 外壳 + 纯 Node 本机服务（`server.js`），复用同一套 `app/` 网页层，不改业务代码——`desktop.js` 先认 WebView2 的 `window.chrome.webview`，没有就用 preload 的 `window.zxtNative`；`server.js` 与 `LocalServer.cs` 同协议提供静态资源、`/health`、`/proxy`（含 SSE 逐块转发）、`/fetch`、35 个 `/api/*`、`/mcp`（32 工具 / 7 资源 / 5 提示词）、`/mcp/config`、`/mcp/audit`、插件沙箱桥 `/__plugin` 与 `/__plugin/sandbox.html`，同样有令牌鉴权、只读模式、写限流、30 条 MCP 审计和 4 MB 请求体上限；`desktop/main.js` 提供窗口/托盘/全局快捷键/截屏/剪贴板/语音/同步目录/state.json 备份与 `safeStorage` 密钥保险箱，数据目录分别落在 Windows `%LOCALAPPDATA%\Zhixingtai`、macOS `~/Library/Application Support/Zhixingtai`、Linux `$XDG_DATA_HOME/Zhixingtai`（可用 `ZXT_DATA_DIR` 覆盖）。v5.93 起补齐跨平台文件能力：`/ocr` 调 `tesseract`（缺中文包退 `eng`，没装就自动走视觉模型）、`/image` 依次尝试 ImageMagick / Python Pillow / macOS `sips`、`/office` 用 `textutil` + LibreOffice（演示文稿转 PDF 再 `pdftotext`）、`/extract` 依次尝试 7-Zip / `unzip` / `tar`（与 Windows 版相同的 24 文件、单个 64MB、合计 96MB 与扩展名白名单上限），工具缺失时直接返回安装建议；`desktop/phone-server.js` 按同一协议提供局域网手机传文件（8791–8829、随机令牌、120MB 上限），启动后设置页和命令面板自动出现入口；讯飞听写填好凭证后跨平台可用，失败退浏览器语音识别。v5.94 起跨平台版支持**自动覆盖升级**（`desktop/updater.js`）：按平台与安装形态严格挑选资产（Linux AppImage / Windows Electron 安装版 nsis / Windows 便携版 portable），下载到 `.part` 边下边算 sha256 并核对大小与摘要，退出后由后台助手替换或静默安装再自动重启——Linux 助手先等旧进程退出、替换 AppImage 并 `chmod +x`，再用 `bash` 关闭继承的 3..1023 fd 后 `exec`（修掉旧实例 `--remote-debugging-port=9333` 监听 socket 被新实例继承的问题）；Windows 助手用「引导 PowerShell → `Start-Process` 独立隐藏 PowerShell」启动、主进程等助手 ready 握手后再退出（避开 detached PowerShell 不执行与父进程退出把助手带走两个真机坑），安装版走 `/S --updated --force-run`，便携版重试覆盖 exe 后重启；下载/校验/助手失败会清理临时文件并回报页面；解压版、未签名 macOS 版或开发模式自动回落为「打开发布页」手动下载。`package-lock.json` 已入库，CI 用 `npm ci`；`npm run dist:linux` 出 AppImage + tar.gz，`npm run dist:mac -- --x64 --arm64` 出 Intel/Apple Silicon 的 dmg + zip，`npm run dist:win` 出 Windows Electron setup + portable，详见 `desktop/README.md`
+- **跨平台桌面版（v5.95，Linux / macOS / Windows）**：`desktop/` 是 Electron 45 外壳 + 纯 Node 本机服务（`server.js`），复用同一套 `app/` 网页层，不改业务代码——`desktop.js` 先认 WebView2 的 `window.chrome.webview`，没有就用 preload 的 `window.zxtNative`；`server.js` 与 `LocalServer.cs` 同协议提供静态资源、`/health`、`/proxy`（含 SSE 逐块转发）、`/fetch`、35 个 `/api/*`、`/mcp`（32 工具 / 7 资源 / 5 提示词）、`/mcp/config`、`/mcp/audit`、插件沙箱桥 `/__plugin` 与 `/__plugin/sandbox.html`，同样有令牌鉴权、只读模式、写限流、30 条 MCP 审计和 4 MB 请求体上限；`desktop/main.js` 提供窗口/托盘/全局快捷键/截屏/剪贴板/语音/同步目录/state.json 备份与 `safeStorage` 密钥保险箱，数据目录分别落在 Windows `%LOCALAPPDATA%\Zhixingtai`、macOS `~/Library/Application Support/Zhixingtai`、Linux `$XDG_DATA_HOME/Zhixingtai`（可用 `ZXT_DATA_DIR` 覆盖）。v5.93 起补齐跨平台文件能力：`/ocr` 调 `tesseract`（缺中文包退 `eng`，没装就自动走视觉模型）、`/image` 依次尝试 ImageMagick / Python Pillow / macOS `sips`、`/office` 用 `textutil` + LibreOffice（演示文稿转 PDF 再 `pdftotext`）、`/extract` 依次尝试 7-Zip / `unzip` / `tar`（与 Windows 版相同的 24 文件、单个 64MB、合计 96MB 与扩展名白名单上限），工具缺失时直接返回安装建议；`desktop/phone-server.js` 按同一协议提供局域网手机传文件（8791–8829、随机令牌、120MB 上限），启动后设置页和命令面板自动出现入口；讯飞听写填好凭证后跨平台可用，失败退浏览器语音识别。v5.94 起跨平台版支持**自动覆盖升级**（`desktop/updater.js`）：按平台与安装形态严格挑选资产（Linux AppImage / Windows Electron 安装版 nsis / Windows 便携版 portable），下载到 `.part` 边下边算 sha256 并核对大小与摘要，退出后由后台助手替换或静默安装再自动重启——Linux 助手先等旧进程退出、替换 AppImage 并 `chmod +x`，再用 `bash` 关闭继承的 3..1023 fd 后 `exec`（修掉旧实例 `--remote-debugging-port=9333` 监听 socket 被新实例继承的问题）；Windows 助手用「引导 PowerShell → `Start-Process` 独立隐藏 PowerShell」启动、主进程等助手 ready 握手后再退出（避开 detached PowerShell 不执行与父进程退出把助手带走两个真机坑），安装版走 `/S --updated --force-run`，便携版重试覆盖 exe 后重启；下载/校验/助手失败会清理临时文件并回报页面；解压版、macOS 版（仅 ad-hoc 签名，无 Developer ID）或开发模式自动回落为「打开发布页」手动下载。v5.95 起 macOS 构建改用 ad-hoc 签名（`mac.identity: "-"`），CI 构建后对 x64 与 arm64 的 `Zhixingtai.app` 执行 `codesign --verify --deep --strict` 并断言 `Signature=adhoc`（修掉 Apple Silicon 上未签名包可能无法启动的问题）；仍没有 Apple 开发者签名与公证，首次打开需右键「打开」或 `xattr -dr com.apple.quarantine`。`package-lock.json` 已入库，CI 用 `npm ci`；`npm run dist:linux` 出 AppImage + tar.gz，`npm run dist:mac -- --x64 --arm64` 出 Intel/Apple Silicon 的 dmg + zip，`npm run dist:win` 出 Windows Electron setup + portable，详见 `desktop/README.md`
 - **自建同步服务与发布工具链**：`tools\zxt-sync-server.ps1` 是用 PowerShell + `TcpListener` 写的零依赖最小 WebDAV 服务（OPTIONS / Basic 认证 / MKCOL / GET / HEAD / PUT 带 `If-Match` / DELETE / PROPFIND，路径穿越与 64 MB 上限防护，默认只监听 `127.0.0.1:8788`，局域网给手机用加 `-Bind 0.0.0.0` 并设强密码），配合网页端云同步使用；`tools\gh-common.ps1`、`tools\push-api.ps1`（走 GitHub Git Data API 逐提交推送，免直连 git push）、`tools\release.ps1`（幂等创建/更新 Release 与安装包资产）、`tools\bump-version.ps1`（一次同步 VERSION / version.js / 页面 `?v=` / 外壳程序集与本地服务版本 / RestLab 版本断言）把发版流程全部收进仓库
 - **数据自保**：本地快照、导出 / 导入备份、加密导出（.zxt）、**完整备份包 .zxpack（含附件）**、磁盘每日备份、回收站与全局撤销（Ctrl+Z）、清单体检（只读检查逾期堆积 / 估时偏差 / 重复录入）、附件与空间（看占用、清孤儿附件）、运行日志（页面报错不再白屏）
 
@@ -35,9 +35,9 @@
 | --- | --- |
 | 界面 | 原生 HTML + CSS + JavaScript，无框架、无构建步骤，49 个脚本按顺序加载 |
 | Windows 桌面外壳 | C# + WebView2，负责窗口、托盘、开机自启、截屏、语音、文件对话框、本地文件读写、本地代理（支持 SSE 流式）；源码在 `shell/`，用 `shell\build.ps1` 重新编译 |
-| 跨平台桌面外壳（Linux / macOS / Windows） | Electron 45 + 纯 Node 本机服务（`desktop/main.js` / `preload.js` / `server.js` / `phone-server.js` / `mcp-stdio.js`），复用同一套 `app/`；`package.json` 里配了 electron-builder 的 Linux AppImage/tar.gz、macOS dmg/zip（x64+arm64）、Windows nsis/portable；依赖锁定在 `package-lock.json`，CI 用 `npm ci` |
+| 跨平台桌面外壳（Linux / macOS / Windows） | Electron 45 + 纯 Node 本机服务（`desktop/main.js` / `preload.js` / `server.js` / `phone-server.js` / `mcp-stdio.js`），复用同一套 `app/`；`package.json` 里配了 electron-builder 的 Linux AppImage/tar.gz、macOS dmg/zip（x64+arm64）、Windows nsis/portable；依赖锁定在 `package-lock.json`，CI 用 `npm ci`；macOS 用 ad-hoc 签名（`mac.identity: "-"`），CI 校验 x64/arm64 的 `Signature=adhoc` |
 | 数据 | `localStorage`（键 `zhixingtai_state_v1`）+ 外壳侧的 `state.json`，两边按需同步 |
-| 自检 | 应用内自检 134 项（设置 → 运行自检），外加 `tests/` 下 17 个 Node 单测（1192 项断言，含 `desktop-server.test.js` 211 项、`phone-server.test.js` 45 项、`update-ui.test.js` 109 项、`updater-desktop.test.js` 115 项）、`tests/restlab/RestLab.cs`（144 项本地服务反射集成测试，含检查更新 / 一键升级、多平台资产选择与失败回滚的本地桩服务用例）、Electron 页面端到端 `tests/e2e/app-e2e.js`（48 项，CDP 驱动真实页面）；一键全测 `tools\test-all.ps1`（19 项：17 个 Node 单测 + 外壳编译 + RestLab），GitHub Actions 在 Ubuntu 跑 Node 单测 + 打 Linux 桌面包、在 macOS 打 mac x64/arm64 包、在 Windows 跑全套（Node + 外壳编译 + RestLab） |
+| 自检 | 应用内自检 134 项（设置 → 运行自检），外加 `tests/` 下 17 个 Node 单测（1195 项断言，含 `desktop-server.test.js` 214 项、`phone-server.test.js` 45 项、`update-ui.test.js` 109 项、`updater-desktop.test.js` 115 项）、`tests/restlab/RestLab.cs`（144 项本地服务反射集成测试，含检查更新 / 一键升级、多平台资产选择与失败回滚的本地桩服务用例）、Electron 页面端到端 `tests/e2e/app-e2e.js`（48 项，CDP 驱动真实页面）；一键全测 `tools\test-all.ps1`（19 项：17 个 Node 单测 + 外壳编译 + RestLab），GitHub Actions 在 Ubuntu 跑 Node 单测 + 打 Linux 桌面包、在 macOS 打 mac x64/arm64 包并校验 ad-hoc 签名（`codesign --verify --deep --strict` + `Signature=adhoc`）、在 Windows 跑全套（Node + 外壳编译 + RestLab） |
 
 ## 目录结构
 
@@ -54,10 +54,10 @@ package-lock.json  跨平台桌面版依赖锁（CI 用 npm ci）
 zxt.cmd         命令行入口：zxt today / add / done / money …（等价 powershell -File tools\zxt.ps1）
 shell/          C# 桌面外壳源码（ILSpy 反编译已装 exe 回收）+ build.ps1 / README.md
 tests/          Node 单测 17 个（紧急度、四象限、清单体检、回收站包装、流式输出、全权执行多轮、本地 API、zxt 命令行、任务页分段渲染、完整备份包、搜索索引、页面插件 API、更新界面状态机、自建同步服务、跨平台本机服务、跨平台手机传文件、桌面端自动更新模块）+ restlab/RestLab.cs（本地服务反射集成测试）+ e2e/（真机 UI 端到端脚本）
-.github/        CI 工作流（ci.yml：Ubuntu 跑 Node 单测 + Linux 桌面包；macOS 打 x64/arm64 桌面包；Windows 跑 tools\test-all.ps1 全套——Node + 外壳编译 + RestLab；打 v* 标签时自动把 Linux/macOS 包传到 GitHub Release）
+.github/        CI 工作流（ci.yml：Ubuntu 跑 Node 单测 + Linux 桌面包；macOS 打 x64/arm64 桌面包并校验 ad-hoc 签名；Windows 跑 tools\test-all.ps1 全套——Node + 外壳编译 + RestLab；打 v* 标签时自动把 Linux/macOS 包传到 GitHub Release）
 使用说明-桌面版.md   面向使用者的完整说明
 REST接口说明.md      本地 REST API 的完整参考（鉴权、返回约定、35 个接口、zxt 命令行、例子）
-更新日志-历史.md     从 v1.50 到 v5.94 的逐版记录
+更新日志-历史.md     从 v1.50 到 v5.95 的逐版记录
 ```
 
 ## 怎么跑
@@ -66,7 +66,7 @@ REST接口说明.md      本地 REST API 的完整参考（鉴权、返回约定
 
 ```powershell
 # 1. 升版本号（改 index.html 里 50 处 ?v=缓存标记）
-powershell -File tools\bump-version.ps1 -Version 5.94
+powershell -File tools\bump-version.ps1 -Version 5.95
 
 # 2. 备份安装版并覆盖，校验文件数，失败自动回滚
 powershell -File tools\publish.ps1
@@ -78,9 +78,9 @@ powershell -File shell\build.ps1 -Deploy
 powershell -File tools\rollback.ps1
 ```
 
-一键全测：`powershell -File tools\test-all.ps1` 会依次跑 17 个 Node 单测（1192 项断言）→ 重新编译外壳（找不到 WebView2 DLL 或 System.Speech 时会自动从 NuGet 下载 / 查 Reference Assemblies，干净机器和 CI 也能编）→ RestLab 144 项本地服务集成测试，共 19 项；加 `-SkipShell` 只跑 Node 单测。真机 UI 端到端：带环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 启动安装版后运行 `node tests\e2e\app-e2e.js`（48 项，测完关掉正常重开即可）。GitHub Actions 的 Windows 任务跑全套，Ubuntu 任务跑 Node 单测并打 Linux 桌面包，macOS 任务打 x64/arm64 桌面包，打 `v*` 标签时自动上传 Linux/macOS 包到 Release。
+一键全测：`powershell -File tools\test-all.ps1` 会依次跑 17 个 Node 单测（1195 项断言）→ 重新编译外壳（找不到 WebView2 DLL 或 System.Speech 时会自动从 NuGet 下载 / 查 Reference Assemblies，干净机器和 CI 也能编）→ RestLab 144 项本地服务集成测试，共 19 项；加 `-SkipShell` 只跑 Node 单测。真机 UI 端到端：带环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 启动安装版后运行 `node tests\e2e\app-e2e.js`（48 项，测完关掉正常重开即可）。GitHub Actions 的 Windows 任务跑全套，Ubuntu 任务跑 Node 单测并打 Linux 桌面包，macOS 任务打 x64/arm64 桌面包并校验 ad-hoc 签名，打 `v*` 标签时自动上传 Linux/macOS 包到 Release。
 
-跨平台桌面版（Linux / macOS，Windows 也可用）：装好 Node.js 22+ 后 `npm ci && npm start`；打包用 `npm run dist:linux`、`npm run dist:mac -- --x64 --arm64` 或 `npm run dist:win`，产物在 `dist/desktop/`。OCR / TIFF / 旧版 Office / 解压会调用系统命令行工具，没装工具时页面上直接给出安装建议并走降级路径；手机传文件自带局域网服务；v5.94 起 Linux AppImage、Windows Electron 安装版与便携版可一键下载校验并自动覆盖重启，解压版 / 未签名 macOS 版 / 开发模式回落为打开发布页。工具清单、平台差异与数据目录见 `desktop/README.md`。
+跨平台桌面版（Linux / macOS，Windows 也可用）：装好 Node.js 22+ 后 `npm ci && npm start`；打包用 `npm run dist:linux`、`npm run dist:mac -- --x64 --arm64` 或 `npm run dist:win`，产物在 `dist/desktop/`。OCR / TIFF / 旧版 Office / 解压会调用系统命令行工具，没装工具时页面上直接给出安装建议并走降级路径；手机传文件自带局域网服务；v5.94 起 Linux AppImage、Windows Electron 安装版与便携版可一键下载校验并自动覆盖重启，解压版 / macOS 版（仅 ad-hoc 签名，无 Developer ID）/ 开发模式回落为打开发布页；v5.95 起 macOS x64/arm64 由 CI 做 ad-hoc 签名并在打包后严格校验，首次打开仍需右键「打开」或去隔离属性。工具清单、平台差异与数据目录见 `desktop/README.md`。
 
 也可以直接用浏览器打开 `app/index.html`（`desktop.js` 里有 `window.chrome?.webview` 判空回退），只是托盘、截屏、语音这些外壳能力会缺失。
 

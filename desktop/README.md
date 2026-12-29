@@ -47,14 +47,14 @@ npm run dist:mac -- --x64 --arm64
 npm run dist:win       # Windows 上跑：Electron 版 nsis + portable（可选，不是 C# 安装版）
 ```
 
-- Linux：直接 `chmod +x Zhixingtai-5.94.0-linux-x86_64.AppImage && ./Zhixingtai-5.94.0-linux-x86_64.AppImage`；无 FUSE 环境可加 `APPIMAGE_EXTRACT_AND_RUN=1` 运行，或解压 `.tar.gz` 后跑 `zhixingtai`。
-- macOS：当前没有 Apple 开发者签名与公证（`mac.identity: null`、`CSC_IDENTITY_AUTO_DISCOVERY=false`）。第一次打开若被 Gatekeeper 拦住，在「访达」里右键 App → 打开，或执行：
+- Linux：直接 `chmod +x Zhixingtai-5.95.0-linux-x86_64.AppImage && ./Zhixingtai-5.95.0-linux-x86_64.AppImage`；无 FUSE 环境可加 `APPIMAGE_EXTRACT_AND_RUN=1` 运行，或解压 `.tar.gz` 后跑 `zhixingtai`。
+- macOS：v5.95 起 `mac.identity: "-"`，由 electron-builder 自动做 ad-hoc 签名（无需 Apple 开发者账号）；CI 在打包后对 x64 与 arm64 的 `Zhixingtai.app` 执行 `codesign --verify --deep --strict` 并断言 `Signature=adhoc`。仍没有 Apple Developer ID 签名与公证，第一次打开若被 Gatekeeper 拦住，在「访达」里右键 App → 打开，或执行：
   `xattr -dr com.apple.quarantine /Applications/Zhixingtai.app`
 - CI 的 `desktop-linux` / `desktop-macos` 两个 job 会自动构建；打 `v*` 标签时还会把 Linux / macOS 安装包上传到对应的 GitHub Release。
 
 ## 自动覆盖升级（v5.94 起）
 
-Linux AppImage、Windows Electron 安装版（NSIS）与 Windows 便携版（portable）支持在设置页「检查更新 → 一键升级」自动完成下载、校验、替换/安装并重启；其余形态（Linux `.tar.gz` / 解包版、未签名的 macOS 版、开发模式 `npm start`）会回落到「打开发布页」手动下载对应安装包。
+Linux AppImage、Windows Electron 安装版（NSIS）与 Windows 便携版（portable）支持在设置页「检查更新 → 一键升级」自动完成下载、校验、替换/安装并重启；其余形态（Linux `.tar.gz` / 解包版、仅 ad-hoc 签名的 macOS 版、开发模式 `npm start`）会回落到「打开发布页」手动下载对应安装包。
 
 - **判定方式（凭据，不靠猜）**：`APPIMAGE` 环境变量存在 → `appimage`；Windows 上 `PORTABLE_EXECUTABLE_FILE` / `PORTABLE_EXECUTABLE_DIR` 存在 → `portable`；Windows 已打包（`app.isPackaged`）其余情况 → `nsis`；其它 → `unsupported`。
 - **资产严格匹配**：按 `zhixingtai-<版本>-win-x64-setup.exe`、`zhixingtai-<版本>-win-x64-portable.exe`、`Zhixingtai-<版本>-linux-x86_64.AppImage`、`Zhixingtai-<版本>-linux-aarch64.AppImage` 命名精确匹配，多版本资产取版本号最大的，挑不到就返回 `null`，不退而求其次选错平台。
@@ -88,7 +88,7 @@ Electron 无头环境（Xvfb、CI 冒烟）可加 `ZXT_NO_TRAY=1` 与 `ZXT_NO_SH
 | 窗口控制 / 置顶 / 小窗 / 托盘 / 全局快捷键 / 开机自启 / 通知 | 完整 | 完整（Electron 实现；无桌面会话时可用环境变量关掉托盘与快捷键） |
 | 截屏、剪贴板文字/图片/文件、文本保存、本地代理、同步目录、state.json 备份与恢复 | 完整 | 完整（Electron 45 异步 Clipboard API、`desktopCapturer`） |
 | 键盘 `speak` 朗读 | 完整（SAPI） | 完整（`speechSynthesis`；没有语音后端时会在几百毫秒内回 `speakdone`，不会卡住） |
-| 检查更新 / 自动升级 | GitHub Releases + 下载 zip、解压、覆盖、失败回滚（C# 外壳） | 请求 GitHub Releases 比较版本并显示更新说明；Linux AppImage、Windows Electron 安装版 / 便携版支持下载校验（sha256 + 大小）→ 后台助手替换或静默安装 → 自动重启；解压版 / 未签名 macOS 版 / 开发模式回落为「打开发布页」手动下载 |
+| 检查更新 / 自动升级 | GitHub Releases + 下载 zip、解压、覆盖、失败回滚（C# 外壳） | 请求 GitHub Releases 比较版本并显示更新说明；Linux AppImage、Windows Electron 安装版 / 便携版支持下载校验（sha256 + 大小）→ 后台助手替换或静默安装 → 自动重启；解压版 / macOS 版（仅 ad-hoc 签名）/ 开发模式回落为「打开发布页」手动下载 |
 | 本机 OCR | Windows 系统 OCR（离线） | 调用 `tesseract`（`chi_sim+eng`，缺中文包自动退 `eng`）；没装时返回安装提示并自动改走视觉模型 |
 | TIFF / 多页扫描件转图 | Windows GDI+（最多 8 页、宽 ≤1600） | 依次尝试 ImageMagick（`magick` / `convert`）、Python Pillow、macOS `sips`；没装时给出安装提示 |
 | 旧版 Office / WPS 读取（.doc/.xls/.xlsb/.ppt/.wps/.et/.dps） | Windows Office / WPS COM | macOS `textutil` + LibreOffice（`soffice`，Word/表格转 txt/csv、演示转 PDF 再 `pdftotext`）；没装时提示另存为 docx/xlsx/PDF |
