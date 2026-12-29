@@ -14,6 +14,7 @@ const { fileURLToPath } = require('url');
 const { createZxtServer } = require('./server');
 const { createPhoneServer } = require('./phone-server');
 const updater = require('./updater');
+const appIntegrity = require('./integrity');
 
 const APP_NAME = 'Zhixingtai';
 const DISPLAY_NAME = '知行台';
@@ -241,7 +242,7 @@ async function checkUpdate() {
   if (token) headers['Authorization'] = 'Bearer ' + token;
   try {
     const r = await fetch(base.replace(/\/+$/, '') + '/releases/latest', { headers });
-    if (r.status === 404) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: token ? '没找到 Release（返回 404）' : '仓库是私有的（或还没发布 Release）。可以把只读 GitHub token 放进数据目录的 github-token.txt 后再试。' };
+    if (r.status === 404) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: '没找到 Release（返回 404）。如果刚发布请稍后再试，或检查网络连接。' };
     if (r.status === 401 || r.status === 403) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: 'GitHub 拒绝访问（HTTP ' + r.status + '），token 可能过期或没有读取权限' };
     if (!r.ok) return { ok: false, current: VERSION, latest: '', hasUpdate: false, error: '更新服务返回 HTTP ' + r.status };
     const j = await r.json();
@@ -665,6 +666,21 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });
   app.whenReady().then(async () => {
+    /* v5.97：打包态启动前校验 app/ 完整性（清单随 app.asar 打包，被改 / 缺失 / 多文件都拒绝启动；开发态 npm start 跳过） */
+    if (app.isPackaged) {
+      let chk;
+      try {
+        const manifestPath = path.join(__dirname, 'app-integrity.json');
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        chk = appIntegrity.verifyAppDir(APP_ROOT, manifest);
+      } catch (e) { chk = { ok: false, reason: '读取完整性清单失败：' + String(e && e.message || e) }; }
+      if (!chk.ok) {
+        try { writeLog('error', '完整性校验失败：' + chk.reason); } catch (_) { }
+        try { dialog.showErrorBox('知行台：程序文件校验失败', chk.reason + '。\\n程序文件可能被修改或损坏，已拒绝启动；请重新安装官方版本。'); } catch (_) { }
+        app.quit();
+        return;
+      }
+    }
     dataDir = resolveDataDir();
     ensureDir(dataDir);
     config = loadConfig();

@@ -396,7 +396,7 @@ internal static class Updater
 			string text = HttpGetString(ApiBase() + "/releases/latest", token, flag ? "application/json" : "application/vnd.github+json", out status);
 			if (status == 404)
 			{
-				throw new InvalidOperationException((token == null && !flag) ? "仓库是私有的（或还没发布 Release）。可以把只读 GitHub token 放进数据目录的 github-token.txt，或设置环境变量 ZHIXINGTAI_GITHUB_TOKEN 后再试。" : "没找到 Release（返回 404）");
+				throw new InvalidOperationException("没找到 Release（返回 404）。如果刚发布请稍后再试，或检查网络连接。");
 			}
 			if (status == 401 || status == 403)
 			{

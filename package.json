@@ -9,9 +9,9 @@
   "scripts": {
     "start": "electron .",
     "test:server": "node tests/desktop-server.test.js",
-    "dist:linux": "electron-builder --linux --publish never",
-    "dist:mac": "electron-builder --mac --publish never",
-    "dist:win": "electron-builder --win --publish never"
+    "dist:linux": "node tools/gen-app-integrity.js --json desktop/app-integrity.json && electron-builder --linux --publish never",
+    "dist:mac": "node tools/gen-app-integrity.js --json desktop/app-integrity.json && electron-builder --mac --publish never",
+    "dist:win": "node tools/gen-app-integrity.js --json desktop/app-integrity.json && electron-builder --win --publish never"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -36,6 +36,14 @@
       "!desktop/build/**"
     ],
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "linux": {
       "target": [
         "AppImage",

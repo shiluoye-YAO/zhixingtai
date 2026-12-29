@@ -1,4 +1,4 @@
-﻿# 知行台桌面外壳 构建脚本（C# / .NET Framework 4.x + WebView2 WinForms）
+# 知行台桌面外壳 构建脚本（C# / .NET Framework 4.x + WebView2 WinForms）
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1
@@ -97,6 +97,9 @@ $exe = Join-Path $OutDir '知行台.exe'
 
 # ---------- 3. 编译 ----------
 Write-Host '[2/4] 编译 C# 外壳 …'
+# v5.97：先生成 app/ 完整性常量（排除 app/js/keys.local.js），编译进外壳
+node (Join-Path $root 'tools\gen-app-integrity.js') --cs (Join-Path $here 'AppIntegrity.g.cs')
+if ($LASTEXITCODE -ne 0) { throw '生成 app 完整性清单失败' }
 $cscArgs = @(
   '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/utf8output', '/langversion:latest', '/unsafe+',
   "/out:$exe",
@@ -107,7 +110,7 @@ $cscArgs = @(
   "/r:$wv2core", "/r:$wv2wf",
   (Join-Path $here 'Program.cs'), (Join-Path $here 'MainForm.cs'), (Join-Path $here 'LocalServer.cs'),
   (Join-Path $here 'PhoneServer.cs'), (Join-Path $here 'ShotOverlay.cs'), (Join-Path $here 'ProxyBridge.cs'),
-  (Join-Path $here 'Updater.cs'), (Join-Path $here 'AssemblyInfo.cs')
+  (Join-Path $here 'Updater.cs'), (Join-Path $here 'AppIntegrity.cs'), (Join-Path $here 'AppIntegrity.g.cs'), (Join-Path $here 'AssemblyInfo.cs')
 )
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败（exit $LASTEXITCODE）" }

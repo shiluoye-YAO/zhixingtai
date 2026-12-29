@@ -382,8 +382,38 @@ function req(port, method, p, body, headers) {
   ok(ciYml.includes('codesign --verify --deep --strict') && ciYml.includes('Signature=adhoc'), 'CI 严格校验 macOS x64/arm64 的 ad-hoc 签名');
   ok(ciYml.includes('node tests/mac-swap-live.js'), 'CI 在 macOS 真机实测自动更新替换助手（ditto 解压 / 替换 / 清理 / 坏包失败）');
   ok(ciYml.includes('node tests/linux-swap-live.js'), 'CI 在 Linux 实测 tar.gz 自动更新替换助手（tar 解压 / 替换 / 清理 / 坏包失败）');
-  ok(ciYml.includes("tar -tzf \"$z\" | grep -qE '^[^/]+/resources/app\\.asar$'"), 'CI 复验 Linux tar.gz 顶层目录结构兼容更新助手');
+  ok(ciYml.includes("grep -qE '^[^/]+/resources/app\\.asar$' /tmp/zxt-linux-tar.txt"), 'CI 复验 Linux tar.gz 顶层目录结构兼容更新助手');
 
+  /* v5.97：app 完整性清单（Electron 与 C# 外壳共用算法）与防护配置 */
+  const integrity = require('../desktop/integrity');
+  const itmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zxt-integrity-'));
+  try {
+    fs.mkdirSync(path.join(itmp, 'js'), { recursive: true });
+    fs.writeFileSync(path.join(itmp, 'index.html'), '<html>ok</html>');
+    fs.writeFileSync(path.join(itmp, 'js', 'a.js'), 'console.log(1)');
+    const man = integrity.buildManifest(itmp);
+    eq(man.count, 2, '完整性清单只计入 app 内 2 个网页文件');
+    const mjson = JSON.parse(fs.readFileSync(path.join(rootDir, 'desktop', 'app-integrity.json'), 'utf8'));
+    ok(integrity.verifyAppDir(path.join(rootDir, 'app'), mjson).ok, '仓库内 desktop/app-integrity.json 与当前 app/ 一致');
+    const csGen = fs.readFileSync(path.join(rootDir, 'shell', 'AppIntegrity.g.cs'), 'utf8');
+    ok(csGen.includes('"' + mjson.root + '"') && csGen.includes('FileCount = ' + mjson.count), 'C# AppIntegrity.g.cs 与 JSON 清单一致');
+    ok(integrity.verifyAppDir(itmp, man).ok, '未改动的 app 目录完整性校验通过');
+    fs.writeFileSync(path.join(itmp, 'js', 'keys.local.js'), 'window.KEYS={};');
+    ok(integrity.verifyAppDir(itmp, man).ok, '用户自己的 keys.local.js 不参与完整性校验');
+    fs.writeFileSync(path.join(itmp, 'js', 'a.js'), 'console.log(2)');
+    const bad1 = integrity.verifyAppDir(itmp, man);
+    ok(!bad1.ok && bad1.changed.includes('js/a.js'), '修改网页 JS 文件会被完整性校验发现');
+    fs.writeFileSync(path.join(itmp, 'js', 'a.js'), 'console.log(1)');
+    fs.writeFileSync(path.join(itmp, 'extra.js'), 'alert(1)');
+    const bad2 = integrity.verifyAppDir(itmp, man);
+    ok(!bad2.ok && bad2.added.includes('extra.js'), '往 app 目录新增文件会被完整性校验发现');
+    fs.rmSync(path.join(itmp, 'extra.js'));
+    fs.rmSync(path.join(itmp, 'index.html'));
+    const bad3 = integrity.verifyAppDir(itmp, man);
+    ok(!bad3.ok && bad3.missing.includes('index.html'), '删除网页文件会被完整性校验发现');
+  } finally { fs.rmSync(itmp, { recursive: true, force: true }); }
+  ok(pkg.build.electronFuses && pkg.build.electronFuses.onlyLoadAppFromAsar === true && pkg.build.electronFuses.enableEmbeddedAsarIntegrityValidation === true && pkg.build.electronFuses.runAsNode === false && pkg.build.electronFuses.enableNodeCliInspectArguments === false, 'electron-builder 开启 ASAR 完整性与限制 fuses');
+  ok(fs.readFileSync(path.join(rootDir, 'desktop', 'main.js'), 'utf8').includes('verifyAppDir(APP_ROOT, manifest)'), 'Electron 主进程打包态启动前校验 app 完整性');
   await new Promise(res => upstream.close(res));
   await srv.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { }

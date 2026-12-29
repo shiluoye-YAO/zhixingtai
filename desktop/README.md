@@ -58,17 +58,24 @@ Linux AppImage、Linux `.tar.gz` 解压版（安装目录及其父目录可写�
 
 - **判定方式（凭据，不靠猜）**：`APPIMAGE` 环境变量存在 → `appimage`；Linux 已打包但无 `APPIMAGE` → `linuxdir`（反推 exe 所在应用目录并校验含同 exe 与 `resources/app.asar`；目录与父目录都可写才 `autoApply:true`）；macOS 已打包（`app.isPackaged`）→ `macos`（检查 `.app` 父目录可写，不可写则 `autoApply:false`）；Windows 上 `PORTABLE_EXECUTABLE_FILE` / `PORTABLE_EXECUTABLE_DIR` 存在 → `portable`；Windows 已打包其余情况 → `nsis`；其它（开发模式）→ `unsupported`。
 - **资产严格匹配**：按 `zhixingtai-<版本>-win-x64-setup.exe`、`zhixingtai-<版本>-win-x64-portable.exe`、`Zhixingtai-<版本>-linux-x86_64.AppImage`、`Zhixingtai-<版本>-linux-aarch64.AppImage`、`Zhixingtai-<版本>-linux-x64.tar.gz`、`Zhixingtai-<版本>-linux-arm64.tar.gz`、`Zhixingtai-<版本>-mac-arm64.zip`、`Zhixingtai-<版本>-mac-x64.zip` 命名精确匹配，多版本资产取版本号最大的，挑不到就返回 `null`，不退而求其次选错平台（macOS 不选 dmg，因为自动替换需要 zip 里的 `.app` 目录）。
-- **下载安全**：先写 `.part` 临时文件，流式下载边下边算 sha256，结束后校验大小与 GitHub 返回的 `sha256:` 摘要，不一致立即删除 `.part` 并报错；私有仓库走 `api.github.com` 资产 API 带 Bearer 令牌，非 `api.github.com` 地址绝不附带令牌；文件名经清洗（去路径与危险字符、折叠 `..`、Windows 保留名加 `_`、截断 160 字符）。
+- **下载安全**：先写 `.part` 临时文件，流式下载边下边算 sha256，结束后校验大小与 GitHub 返回的 `sha256:` 摘要，不一致立即删除 `.part` 并报错；仓库已公开，默认用浏览器下载地址且不带令牌，配置了只读令牌时才走 `api.github.com` 资产 API 带 Bearer 令牌，非 `api.github.com` 地址绝不附带令牌；文件名经清洗（去路径与危险字符、折叠 `..`、Windows 保留名加 `_`、截断 160 字符）。
 - **Linux AppImage 助手**：等待旧 PID 退出（最多 60 秒）→ `mv -f` 覆盖目标 AppImage（同目录原子替换）→ `chmod +x` → 若旧实例带调试端口，用 `bash -c` 关闭 3..1023 继承的 fd 后 `exec` 新 AppImage（没有 `bash` 时退回 `/bin/sh` 关 3..9）→ 清理自身；关掉继承 fd 解决了旧实例 `--remote-debugging-port=9333` socket 被新实例继承、导致新实例无响应的真实问题。
 - **Windows 助手**：所有路径只以 base64 嵌入 PowerShell 脚本（不拼原命令行）；因 Windows 上 `detached` 的 PowerShell 会不执行脚本、非 detached 又会被父进程退出带走，主进程先用一个引导 PowerShell 调 `Start-Process` 启动独立的隐藏 PowerShell，再等真正脚本写出 `ready` 握手文件后才退出；脚本等待旧 PID 退出（最多 40 秒）→ 安装版 `Start-Process 安装包 '/S','--updated','--force-run' -Wait` 并清理暂存目录；便携版对原 exe 重试 `Copy-Item` 80 次 × 500ms → 启动新 exe → 清理下载文件；结束后清理脚本与握手文件。
 - **macOS 助手（v5.96）**：路径以单引号转义嵌入 bash 脚本（不拼环境变量）；主进程等脚本写出 `ready` 后再退出；脚本等旧 PID 退出（最多 60 秒）→ 在 `.app` 同目录创建隐藏解压目录（保证同盘原子 `mv`）→ `ditto -x -k` 解压 zip（无 ditto 回退 `unzip -q`）→ `codesign --verify --deep --strict` 验证新 `.app` 签名 → 把旧 `.app` 移到 `.zxt-old` 备份 → 新 `.app` 移入目标位置 → `xattr -dr com.apple.quarantine` 去隔离 → 删除 zip/解压目录/备份/脚本/ready → `open -n` 重启新版本；任一步失败自动把备份移回并重新打开旧版本（旧进程还没退出时不会重复打开），日志写入数据目录 `logs/mac-update-<日期>.log`。
 - **Linux 解压版助手（v5.97）**：`linuxdir` 形态选中 `Zhixingtai-<版本>-linux-x64.tar.gz`，下载校验后由 bash 助手等旧 PID 退出（最多 60 秒）→ 在应用目录同级的隐藏工作目录解压 tar.gz（兼容 electron-builder 的 `Zhixingtai-<版本>-linux-x64/` 顶层目录前缀与无前缀两种布局）→ 校验 `zhixingtai` 与 `resources/app.asar` 存在 → 旧目录备份为备份目录 → 新目录移入目标位置 → 再次校验成功后删除备份 / 工作目录 / tar / 脚本，用 `nohup bash -c ... exec` 重启新版（关 3..1023 fd，没有 bash 时直接 `nohup`）；任一步失败自动把备份移回并清理临时文件，旧进程已退出时重开旧版，日志写入数据目录 `logs/linux-update-<日期>.log`。
 - **失败处理**：下载/校验/助手启动失败会清理下载文件与 `.part`，写 `update.log`，页面回到失败状态并显示原因，不退出程序。
 
+## 防篡改与使用限制（v5.97）
+
+- **app 完整性校验**：`desktop/integrity.js` 按相对路径排序逐文件算 SHA-256 并汇总出 `root`；`tools/gen-app-integrity.js` 在打包前生成 `desktop/app-integrity.json`（随 `app.asar` 一起打包，同时生成 C# 外壳用的 `shell/AppIntegrity.g.cs`）。打包态主进程在 `app.whenReady()` 里先校验 `app/`，被修改 / 缺失 / 多出文件都会弹错并退出，`app/js/keys.local.js`（用户自己的 API Key 文件）不参与校验；开发态 `npm start` 跳过。C# 外壳在 `Program.Main` 用同一算法校验，同样拒绝启动被改过的应用。`shell/build.ps1` 与 `npm run dist:*` 会自动重新生成清单。
+- **Electron fuses**：`package.json` 的 `build.electronFuses` 开启 `onlyLoadAppFromAsar: true`、`enableEmbeddedAsarIntegrityValidation: true`、`runAsNode: false`、`enableNodeOptionsEnvironmentVariable: false`、`enableNodeCliInspectArguments: false`、`enableCookieEncryption: true`——改 `app.asar` 会触发完整性失败，禁用 `ELECTRON_RUN_AS_NODE` / `NODE_OPTIONS` / `--inspect` 调试入口。
+- **使用限制**：仓库根 `LICENSE` 为保留所有权利（公开仅供查看，未经作者书面许可不得使用、复制、修改、分发，仅供作者本人自用）；仓库只保留所有者一个协作者并关闭 Issues / Wiki / Projects / Discussions。
+- **未做（受条件或风险限制跳过）**：JS 混淆 / bytenode 字节码、原生模块、NativeAOT 改造、云端授权、代码签名证书（Windows Authenticode 与 Apple Developer ID / 公证均无账号或证书）。
+
 ## 测试
 
 ```bash
-node tests/desktop-server.test.js   # 本机服务 217 项断言（静态/穿越/CSP/REST/MCP/代理/SSE/插件桥/限流/文件工具/macOS 与 Linux 更新 CI 校验）
+node tests/desktop-server.test.js   # 本机服务 227 项断言（静态/穿越/CSP/REST/MCP/代理/SSE/插件桥/限流/文件工具/更新 CI/app 完整性清单/fuses 校验）
 node tests/phone-server.test.js     # 手机传文件 45 项断言（令牌校验、上传、取回、路径穿越、超限）
 node tests/update-ui.test.js        # 更新界面状态机 109 项断言（含不支持自动升级的回落）
 node tests/updater-desktop.test.js  # 桌面端自动更新 119 项断言（版本/形态/资产挑选/路径安全/本地 HTTP 下载与摘要校验/脚本生成/就绪握手）

@@ -58,8 +58,9 @@ jobs:
           set -euo pipefail
           z=$(ls dist/desktop/*.tar.gz | head -n 1)
           echo "== $z =="
-          tar -tzf "$z" | grep -qE '^[^/]+/zhixingtai$'
-          tar -tzf "$z" | grep -qE '^[^/]+/resources/app\.asar$'
+          tar -tzf "$z" > /tmp/zxt-linux-tar.txt
+          grep -qE '^[^/]+/zhixingtai$' /tmp/zxt-linux-tar.txt
+          grep -qE '^[^/]+/resources/app\.asar$' /tmp/zxt-linux-tar.txt
       - name: 实测 Linux tar.gz 自动更新替换助手（tar 解压 / 替换 / 清理 / 坏包失败回滚）
         run: node tests/linux-swap-live.js
       - name: 上传工作流产物

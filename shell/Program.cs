@@ -64,6 +64,12 @@ internal static class Program
 		{
 			text = baseDirectory;
 		}
+		string integrityReason;
+		if (!AppIntegrity.Verify(text, out integrityReason))
+		{
+			MessageBox.Show("应用文件完整性校验失败，程序不能启动：" + integrityReason + "\n请重新安装官方版本。", "知行台", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+			return;
+		}
 		bool startHidden = false;
 		for (int i = 0; i < args.Length; i++)
 		{
