@@ -20,7 +20,7 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.86.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.86`） |
+| `AssemblyInfo.cs` | 版本号 `5.87.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.87`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
@@ -40,6 +40,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.87）
+
+外壳这轮动了三处（`LocalServer.cs`）：
+
+- **MCP 对齐 REST**：`Mcp` 的 `resources/list` 4 → 7（加 `zhixingtai://countdowns` / `zhixingtai://habits` / `zhixingtai://money`），`resources/read` 的 switch 加 3 条对应工具；`prompts/list` 3 → 5（加 `weekly_plan` / `exam_sprint`），`prompts/get` 加两条提示词并把标题映射改成 switch；`IsMcpWriteTool` 7 → 20（新增 delete_task、delete_event、update_note、delete_note、uncheck_habit、update_event、create_habit、update_habit、delete_habit、create_countdown、update_countdown、delete_countdown、batch）；`tools/list` 仍是把页面层 `__tools` 的结果原样包成 `{"tools":…}`，页面层 `app/js/api.js` 的 `tools` 数组从 15 个补到 32 个。
+- **请求体 4 MB 上限**：`MaxApiBody = 4194304`；`Handle` 读完请求头、解析 `Content-Length` 后先判路径（`/api`、`/api/...`、`/mcp`）再判长度，超限直接 `Write(s, 413, "Payload Too Large", …)`（`/api` 回 `{"ok":false,"error":"请求体太大（上限 4 MB）"}`，`/mcp` 回 JSON-RPC error -32600），然后 Flush + `Shutdown(SocketShutdown.Send)` + 睡 120 ms 再返回，避免客户端还没读到响应就被 RST；发生在 `ReadBody` 分配缓冲之前，声明 100 MB 也不会去 new 100 MB。
+- 版本号：`ApiVersion` 5.86 → `5.87`，MCP `initialize` 的 `serverInfo.version` 5.86 → `5.87`，`AssemblyInfo` 5.87.0.0。
+
+验证：`tools/test-all.ps1` 全绿（Node 8 个测试 238 项断言 + 外壳编译 + `tests/restlab/RestLab.cs` 81 项断言：MCP initialize 5.87 / tools/list 32 / resources 7 / prompts 5 / 只读模式拦新写工具 / 413×3）；真机 REST 端到端 119 项全过；真机自检 119 项全过。
 
 ## 改了什么（5.86）
 
@@ -74,7 +84,7 @@ REST 路由补全，**20 → 27 个接口**（`LocalServer.cs`）：
 - 路由表 `RestRoutes[20]`：18 个资源端点 + `GET /api` 索引 + `GET /api/openapi.json`（OpenAPI 3.0.3，13 条 path）。
 - 鉴权同 MCP：`?t=` / `Authorization: Bearer` / `X-Zxt-Token` 对比 `McpToken`，不对 401；只读模式（`McpReadOnly`）下非 GET 一律 403。
 - 每个端点最终调用 `AppBridge(tool, argsJson)`，由页面 `window.ZxtApi.callSync(tool, args)` 执行——数据逻辑不在 C# 重复实现。`RestQ` 把 query/body 的参数按类型（串 / 整型 / 布尔）写进 args，未传的参数不写。
-- REST 专用工具：`get_task`（单条任务详情）、`list_events`（按日期展开日程，含重复日程，最多 61 天），在 `app/js/api.js` 里注册，不计入 MCP 的 15 个工具。
+- REST 专用工具：`get_task`（单条任务详情）、`list_events`（按日期展开日程，含重复日程，最多 61 天），在 `app/js/api.js` 里注册；v5.85 时不计入 MCP 的 15 个工具（v5.87 起已注册成 MCP 工具，共 32 个）。
 - 状态码：坏 JSON 400；`AppBridge` 业务失败 400（错误文本以「找不到」开头→404）；方法对但路径不匹配→405；未知路径→404；页面无响应→503。
 - 响应头 `X-Zxt-Api: 1`、`X-Zxt-Version: 5.84`；每次调用 `AuditMcp("rest." + tool, ok, ms, err)` 写 `mcp-audit.jsonl`。
 - MCP `initialize` 的 `serverInfo.version` 同步为 `5.84`。

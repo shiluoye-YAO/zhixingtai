@@ -79,7 +79,9 @@
     try {
       ok('本地 API 已加载', !!window.ZxtApi && typeof ZxtApi.callSync === 'function', typeof window.ZxtApi);
       const tools = window.ZxtApi ? ZxtApi.toolNames : [];
-      ok('MCP 工具齐全', tools.length === 15 && tools.indexOf('get_today') >= 0 && tools.indexOf('create_task') >= 0 && tools.indexOf('get_stats') >= 0 && tools.indexOf('search') >= 0, `${tools.length} 个`);
+      ok('MCP 工具齐全', tools.length === 32 && tools.indexOf('get_today') >= 0 && tools.indexOf('create_task') >= 0 && tools.indexOf('get_stats') >= 0 && tools.indexOf('search') >= 0 && tools.indexOf('delete_task') >= 0 && tools.indexOf('update_event') >= 0 && tools.indexOf('create_countdown') >= 0 && tools.indexOf('batch') >= 0, `${tools.length} 个`);
+      const restOnly = ['get_task', 'list_events', 'delete_task', 'delete_event', 'update_note', 'delete_note', 'list_countdowns', 'money_month', 'uncheck_habit', 'update_event', 'create_habit', 'update_habit', 'delete_habit', 'create_countdown', 'update_countdown', 'delete_countdown', 'batch'];
+      ok('MCP 工具覆盖全部 REST 处理', restOnly.every(n => tools.indexOf(n) >= 0), restOnly.filter(n => tools.indexOf(n) < 0).join(',') || '17 个都在');
       const r = window.ZxtApi ? ZxtApi.callSync('get_today', {}) : null;
       ok('MCP 读今天可用', r && r.ok === true && r.result && r.result.date, r && r.result && r.result.date);
       const st = window.ZxtApi ? ZxtApi.callSync('get_stats', { days: 7 }) : null;

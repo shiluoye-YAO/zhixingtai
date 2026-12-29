@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-linux:
+    name: 单元测试（Ubuntu / Node 20）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 跑全部 Node 单元测试（zxt 命令行测试在非 Windows 上自动跳过）
+        run: pwsh -NoProfile -File tools/test-all.ps1 -SkipShell
+
+  unit-windows:
+    name: 单元测试 + zxt 命令行（Windows / Node 20）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 跑全部 Node 单元测试（含 Windows 专属的 zxt 命令行 45 项）
+        shell: pwsh
+        run: ./tools/test-all.ps1 -SkipShell

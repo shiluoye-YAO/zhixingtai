@@ -127,8 +127,14 @@ ok(r.result.from === '2026-01-01' && r.result.to === U.addDays('2026-01-01', 60)
 r = ZxtApi.callSync('list_events', { from: '2027-01-03', to: '2027-01-01' });
 ok(r.ok === true && r.result.from === '2027-01-03' && r.result.to === '2027-01-03' && r.result.total === 0, 'to 早于 from 时收成同一天');
 
-/* ---- 不影响 MCP 工具清单 ---- */
-ok(ZxtApi.toolNames.length === 15 && ZxtApi.toolNames.indexOf('get_task') < 0 && ZxtApi.toolNames.indexOf('list_events') < 0, 'REST 专用处理不改变 15 个 MCP 工具');
+/* ---- v5.87：REST 专用处理现在也注册成 MCP 工具，和 15 个原有工具一共 32 个 ---- */
+const new17 = ['get_task', 'list_events', 'delete_task', 'delete_event', 'update_note', 'delete_note', 'list_countdowns', 'money_month', 'uncheck_habit', 'update_event', 'create_habit', 'update_habit', 'delete_habit', 'create_countdown', 'update_countdown', 'delete_countdown', 'batch'];
+ok(ZxtApi.toolNames.length === 32 && new17.every(n => ZxtApi.toolNames.indexOf(n) >= 0), 'MCP 工具 32 个，17 个 REST 专用处理全部注册');
+ok(new Set(ZxtApi.toolNames).size === 32, 'MCP 工具名不重复');
+ok(ZxtApi.tools.every(t => t.name && t.description && t.inputSchema && t.inputSchema.type === 'object'), '32 个 MCP 工具都有描述和 inputSchema');
+ok(ZxtApi.tools.filter(t => t.name === 'delete_task' || t.name === 'batch' || t.name === 'update_event').every(t => (t.inputSchema.required || []).indexOf('id') >= 0 || (t.inputSchema.required || []).indexOf('resource') >= 0), '新写工具的必填字段写清楚了');
+const toolsRes = ZxtApi.callSync('__tools', {});
+ok(Array.isArray(toolsRes.result) && toolsRes.result.length === 32, '__tools 返回 32 个工具');
 
 /* ---- 和原有写操作往返 ---- */
 const cr = ZxtApi.callSync('create_task', { title: '新任务', est: 45, due: '2027-01-05' });
@@ -325,6 +331,6 @@ r = ZxtApi.callSync('batch', { resource: 'tasks', op: 'delete', ids: [] });
 ok(r.ok === false && /ids 不能为空/.test(r.error), 'batch 空 ids 报错');
 r = ZxtApi.callSync('batch', { resource: 'tasks', op: 'delete', ids: Array.from({ length: 101 }, (_, i) => 'x' + i) });
 ok(r.ok === false && /一次最多 100 个/.test(r.error), 'batch 超过 100 个 id 报错');
-ok(ZxtApi.toolNames.length === 15, 'REST 专用处理不改变 15 个 MCP 工具（v5.86 仍成立）');
+ok(ZxtApi.toolNames.length === 32, 'v5.87：MCP 工具 32 个（15 原有 + 17 REST 专用）');
 
 console.log('本地 API（REST 支撑）测试全部通过（' + pass + ' 项断言）');

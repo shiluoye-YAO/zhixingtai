@@ -29,7 +29,10 @@ internal class LocalServer
 
 	private static readonly object AuditLock = new object();
 
-	private const string ApiVersion = "5.86";
+	private const string ApiVersion = "5.87";
+
+	/* v5.87：/api 与 /mcp 的请求体上限（4 MB）；超过直接 413，不去分配超大缓冲区 */
+	private const int MaxApiBody = 4194304;
 
 	private static readonly string[] AllowedHosts = new string[21]
 	{
@@ -286,6 +289,29 @@ internal class LocalServer
 				if (dictionary.ContainsKey("Content-Length"))
 				{
 					int.TryParse(dictionary["Content-Length"], out result);
+				}
+				string capPath = text3;
+				int capQ = capPath.IndexOf('?');
+				if (capQ >= 0)
+				{
+					capPath = capPath.Substring(0, capQ);
+				}
+				if (result > MaxApiBody && (capPath == "/api" || capPath.StartsWith("/api/", StringComparison.Ordinal) || capPath == "/mcp"))
+				{
+					string tooBig = (capPath == "/mcp")
+						? "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"请求体太大（上限 4 MB）\"}}"
+						: "{\"ok\":false,\"error\":\"请求体太大（上限 4 MB）\"}";
+					Write(s, 413, "Payload Too Large", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(tooBig), null);
+					try
+					{
+						s.Flush();
+						tcpClient.Client.Shutdown(SocketShutdown.Send);
+						Thread.Sleep(120);
+					}
+					catch
+					{
+					}
+					return;
 				}
 				byte[] body = ReadBody(s, result);
 				if (dictionary.TryGetValue("Origin", out var value) && !string.IsNullOrEmpty(value))
@@ -1691,7 +1717,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.86\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.87\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}
@@ -1713,7 +1739,7 @@ internal class LocalServer
 			}
 			case "resources/list":
 			{
-				string resultJson7 = "{\"resources\":[{\"uri\":\"zhixingtai://today\",\"name\":\"今天的日程与任务\",\"description\":\"今天的日程、到期任务、习惯和未完成事项\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://tasks\",\"name\":\"未完成任务\",\"description\":\"全部未完成任务，含截止时间、预计时长和优先级\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://week\",\"name\":\"本周概览\",\"description\":\"未来 7 天的日程、截止任务和空档汇总\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://stats\",\"name\":\"统计概览\",\"description\":\"最近 30 天完成率、逾期、专注分钟、课程分布、习惯和收支\",\"mimeType\":\"application/json\"}]}";
+				string resultJson7 = "{\"resources\":[{\"uri\":\"zhixingtai://today\",\"name\":\"今天的日程与任务\",\"description\":\"今天的日程、到期任务、习惯和未完成事项\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://tasks\",\"name\":\"未完成任务\",\"description\":\"全部未完成任务，含截止时间、预计时长和优先级\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://week\",\"name\":\"本周概览\",\"description\":\"未来 7 天的日程、截止任务和空档汇总\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://stats\",\"name\":\"统计概览\",\"description\":\"最近 30 天完成率、逾期、专注分钟、课程分布、习惯和收支\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://countdowns\",\"name\":\"倒数日\",\"description\":\"考试、答辩、生日等倒数日：下一次日期、剩余天数、是否每年 / 农历每年\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://habits\",\"name\":\"习惯打卡\",\"description\":\"习惯列表、今天是否打卡与连续天数\",\"mimeType\":\"application/json\"},{\"uri\":\"zhixingtai://money\",\"name\":\"本月收支\",\"description\":\"本月收支合计、净额、预算、分类汇总与最近明细\",\"mimeType\":\"application/json\"}]}";
 				McpOk(s, idJson, resultJson7);
 				break;
 			}
@@ -1727,6 +1753,9 @@ internal class LocalServer
 					"zhixingtai://week" => "week_overview", 
 					"zhixingtai://tasks" => "list_tasks", 
 					"zhixingtai://today" => "get_today", 
+					"zhixingtai://countdowns" => "list_countdowns", 
+					"zhixingtai://habits" => "list_habits", 
+					"zhixingtai://money" => "money_month", 
 					_ => null, 
 				};
 				if (string.IsNullOrEmpty(text8))
@@ -1747,7 +1776,7 @@ internal class LocalServer
 			}
 			case "prompts/list":
 			{
-				string resultJson6 = "{\"prompts\":[{\"name\":\"daily_plan\",\"title\":\"今天怎么安排\",\"description\":\"读取今天的数据，给出接下来两小时的可执行安排\",\"arguments\":[]},{\"name\":\"weekly_review\",\"title\":\"本周复盘\",\"description\":\"汇总本周完成、逾期和空档，给出下周重点\",\"arguments\":[]},{\"name\":\"monthly_review\",\"title\":\"月度盘点\",\"description\":\"读取统计资源，找出完成率、逾期和课程投入的变化\",\"arguments\":[]}]}";
+				string resultJson6 = "{\"prompts\":[{\"name\":\"daily_plan\",\"title\":\"今天怎么安排\",\"description\":\"读取今天的数据，给出接下来两小时的可执行安排\",\"arguments\":[]},{\"name\":\"weekly_review\",\"title\":\"本周复盘\",\"description\":\"汇总本周完成、逾期和空档，给出下周重点\",\"arguments\":[]},{\"name\":\"monthly_review\",\"title\":\"月度盘点\",\"description\":\"读取统计资源，找出完成率、逾期和课程投入的变化\",\"arguments\":[]},{\"name\":\"weekly_plan\",\"title\":\"下周计划\",\"description\":\"读今天、本周、未完成任务和倒数日，排下周重点与每天安排\",\"arguments\":[]},{\"name\":\"exam_sprint\",\"title\":\"考前倒计时冲刺\",\"description\":\"读最近的考试 / 答辩倒数日与期间的任务日程，给出到那天为止的冲刺安排\",\"arguments\":[]}]}";
 				McpOk(s, idJson, resultJson6);
 				break;
 			}
@@ -1767,11 +1796,26 @@ internal class LocalServer
 				case "monthly_review":
 					obj5 = "请先调用 get_stats，参数 days=30，读取最近 30 天的完成率、逾期、专注分钟、课程分布、习惯和收支，再帮我做月度盘点：哪类任务最拖、时间花在哪、下个月只保留哪三件重点。不要改我的数据。";
 					break;
+				case "weekly_plan":
+					obj5 = "请先调用 get_today、week_overview 和 list_tasks 读取今天、本周的数据与未完成任务，再调用 list_countdowns 看有没有临近的考试或截止日，帮我排下周计划：下周最重要的三件事、每天各做什么、哪里留缓冲。只给建议，不要改我的数据。";
+					break;
+				case "exam_sprint":
+					obj5 = "请先调用 list_countdowns 找到最近的考试或答辩倒计时，再用 week_overview 和 list_tasks 看这期间有哪些任务和日程，帮我做一份到那天为止的冲刺安排：每天重点、要提前完成的任务、必须推掉的事。只给建议，不要改我的数据。";
+					break;
 				default:
 					McpError(s, idJson, -32602, "不认识的提示词：" + text12);
 					return;
 				}
-				string resultJson5 = "{\"description\":" + javaScriptSerializer.Serialize((text12 == "daily_plan") ? "今天怎么安排" : ((text12 == "weekly_review") ? "本周复盘" : "月度盘点")) + ",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":" + javaScriptSerializer.Serialize(obj5) + "}}]}";
+				string text13 = text12 switch
+				{
+					"daily_plan" => "今天怎么安排", 
+					"weekly_review" => "本周复盘", 
+					"monthly_review" => "月度盘点", 
+					"weekly_plan" => "下周计划", 
+					"exam_sprint" => "考前倒计时冲刺", 
+					_ => "", 
+				};
+				string resultJson5 = "{\"description\":" + javaScriptSerializer.Serialize(text13) + ",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":" + javaScriptSerializer.Serialize(obj5) + "}}]}";
 				McpOk(s, idJson, resultJson5);
 				break;
 			}
@@ -1853,6 +1897,19 @@ internal class LocalServer
 		case "add_note":
 		case "check_habit":
 		case "add_money":
+		case "delete_task":
+		case "delete_event":
+		case "update_note":
+		case "delete_note":
+		case "uncheck_habit":
+		case "update_event":
+		case "create_habit":
+		case "update_habit":
+		case "delete_habit":
+		case "create_countdown":
+		case "update_countdown":
+		case "delete_countdown":
+		case "batch":
 			return true;
 		default:
 			return false;

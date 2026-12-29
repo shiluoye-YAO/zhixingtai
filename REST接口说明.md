@@ -38,9 +38,10 @@ http://127.0.0.1:8787/api?t=<令牌>
 | 403 | 只读模式开着，却调了写接口 |
 | 404 | 路径不存在；或 `找不到任务：xxx` / `找不到日程：xxx` / `找不到事项：xxx` / `找不到习惯：xxx` / `找不到倒数日：xxx` |
 | 405 | 路径对、方法不对（错误信息里会说这个接口支持什么方法） |
+| 413 | 请求体超过 4 MB（`Content-Length` 大于 4194304 字节；`/api/*` 与 `/mcp` 都拦，在解析和分配缓冲之前就拒）：`{"ok":false,"error":"请求体太大（上限 4 MB）"}`；`/mcp` 回 JSON-RPC error（-32600）；恰好 4 MB 不拦 |
 | 503 | 知行台窗口还没打开 / 页面还没准备好 |
 
-响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.86`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。
+响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.87`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
 
 ## 接口一览（35 个）
 
@@ -226,11 +227,11 @@ print(call("POST", "/tasks", {"title": "背单词", "est": 30, "repeat": "daily"
 
 | 你是什么 | 用哪个 |
 | --- | --- |
-| Cherry Studio、Claude Desktop、Cursor 这类 AI 客户端 | MCP（`/mcp`，Streamable HTTP），15 个工具 + 4 个资源 + 3 个提示词 |
+| Cherry Studio、Claude Desktop、Cursor 这类 AI 客户端 | MCP（`/mcp`，Streamable HTTP），32 个工具 + 7 个资源 + 5 个提示词 |
 | 自己写脚本、快捷指令、curl、Python | REST（`/api/...`），或直接用 `zxt` 命令行 |
 | 想用 Postman 点着试 | 先把 `GET /api/openapi.json`（带上令牌）保存成文件，再导入 |
 
-两套东西共用同一个令牌、同一份「只读模式」开关和同一份调用审计；REST 比 MCP 多 17 个处理：`get_task`（看单条）、`list_events`（按日期段列日程，重复日程展开）、`delete_task`、`delete_event`、`update_note`、`delete_note`、`uncheck_habit`、`money_month`、`list_countdowns`、`update_event`、`create_habit`、`update_habit`、`delete_habit`、`create_countdown`、`update_countdown`、`delete_countdown`、`batch`——MCP 工具清单仍是 15 个（v5.86，只给 `create_task` / `update_task` 的参数说明补了 `desc` / `links` / `steps`）。
+两套东西共用同一个令牌、同一份「只读模式」开关和同一份调用审计；v5.87 起 MCP 工具补到 32 个，原来只在 REST 里用的 17 个处理（`get_task`、`list_events`、`delete_task`、`delete_event`、`update_note`、`delete_note`、`uncheck_habit`、`money_month`、`list_countdowns`、`update_event`、`create_habit`、`update_habit`、`delete_habit`、`create_countdown`、`update_countdown`、`delete_countdown`、`batch`）也全部注册成 MCP 工具，AI 客户端能直接调；MCP 另有 7 个资源（today / tasks / week / stats / countdowns / habits / money）和 5 个提示词（daily_plan / weekly_review / monthly_review / weekly_plan / exam_sprint）。REST 独有的是 `GET /api` 索引和 `GET /api/openapi.json`。
 
 ## 注意
 

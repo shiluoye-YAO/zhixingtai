@@ -439,7 +439,7 @@ const ViewSettings = {
     U.modal({
       title: 'AI 工具接入',
       wide: true,
-      body: `<p class="small muted" style="line-height:1.8;margin:0 0 10px">普通聊天客户端用上面这份上下文和工具清单就够了；支持 Streamable HTTP 的 MCP 客户端（Cherry Studio、MCP Inspector 等）可以直接连下面的本地地址，列工具、读今天、建任务、加日程都会落到知行台里。Claude Desktop 这类只支持命令启动的客户端，用「复制 stdio 配置」。工具清单只是说明书，MCP 地址才是真正可调用的接口。</p>
+      body: `<p class="small muted" style="line-height:1.8;margin:0 0 10px">普通聊天客户端用上面这份上下文和工具清单就够了；支持 Streamable HTTP 的 MCP 客户端（Cherry Studio、MCP Inspector 等）可以直接连下面的本地地址，列工具、读今天、建任务、改删日程、习惯和倒数日增删改、批量操作都会落到知行台里。Claude Desktop 这类只支持命令启动的客户端，用「复制 stdio 配置」。工具清单只是说明书，MCP 地址才是真正可调用的接口。</p>
         ${window.ZXT_MCP_URL ? `<div class="mcp-box">
           <div class="mcp-head"><b>本地 MCP 服务</b><span id="mcpStat" class="mcp-stat">仅本机 · 需要令牌</span></div>
           <code id="mcpUrl" class="mcp-url">${U.esc(window.ZXT_MCP_URL)}</code>
@@ -449,7 +449,7 @@ const ViewSettings = {
             ${window.ZXT_MCP_STDIO ? '<button class="btn btn-sm" id="aitCopyStdio" title="Claude Desktop 这类只支持命令启动的客户端用这个">复制 stdio 配置</button>' : ''}
             <button class="btn btn-sm" id="aitTestMcp">测一下</button>
           </div>
-          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 15 个工具、4 个资源、3 个提示词，另有 35 个 REST 接口。</p>
+          <p class="mcp-note">只监听 127.0.0.1，令牌固定在本机数据目录；关掉知行台服务就断开。调用会直接读写本地数据，不会上传到第三方。已提供 32 个工具（和 35 个 REST 接口同一套能力）、7 个资源、5 个提示词。</p>
           <label class="mcp-ro"><input type="checkbox" id="mcpReadOnly"> <span>只读模式：AI 只能看，不能改</span><em>默认关</em></label>
           <div class="mcp-audit" id="mcpAudit">最近调用：读取中…</div>
           ${restAddr ? `<div class="mcp-rest">
