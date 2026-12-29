@@ -41,7 +41,7 @@ http://127.0.0.1:8787/api?t=<令牌>
 | 413 | 请求体超过 4 MB（`Content-Length` 大于 4194304 字节；`/api/*` 与 `/mcp` 都拦，在解析和分配缓冲之前就拒）：`{"ok":false,"error":"请求体太大（上限 4 MB）"}`；`/mcp` 回 JSON-RPC error（-32600）；恰好 4 MB 不拦 |
 | 503 | 知行台窗口还没打开 / 页面还没准备好 |
 
-响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.87`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
+响应头：`Content-Type: application/json; charset=utf-8`、`X-Zxt-Api: 1`、`X-Zxt-Version: 5.88`，并带 `Access-Control-Allow-Origin: *` 等 CORS 头（浏览器里从 `localhost` 页面或 `https://zhixingtai.app` 调也能通）。请求体上限 4 MB（v5.87 起），日常一条 JSON 几 KB，远远用不到。
 
 ## 接口一览（35 个）
 
@@ -93,7 +93,7 @@ http://127.0.0.1:8787/api?t=<令牌>
 
 > 写接口的请求体必须是 JSON 对象，带 `Content-Type: application/json`。
 
-## 不想自己拼 HTTP？用命令行工具 zxt（v5.85 起，v5.86 扩充）
+## 不想自己拼 HTTP？用命令行工具 zxt（v5.85 起，v5.86 扩充，v5.88 加 watch / import / export）
 
 `zxt.cmd`（仓库根目录、安装目录 `%LOCALAPPDATA%\Programs\Zhixingtai\zxt.cmd` 都有）是一个薄封装：自动从 `mcp-url.txt` 读地址和令牌，走的就是上面这套 REST。Windows PowerShell 5.1 / 7 都能跑。v5.86 起发布脚本会把 `%LOCALAPPDATA%\Programs\Zhixingtai` 加进用户 `Path`（新开终端直接敲 `zxt` 就行），并在 PowerShell 的 profile 里写入受保护的补全加载块：`zxt <Tab>` 能补全命令、子命令、参数、枚举值和「今天 / 明天 / 后天」。
 
@@ -125,13 +125,18 @@ zxt cd edit cd_xxxx --date 2027-12-25
 zxt cd rm cd_xxxx
 zxt plan --horizon 3 --max 240
 zxt stats --days 7
+zxt watch --interval 10                      :: 实时看板：每 10 秒刷新今天日程 + 未完成任务 + 习惯 + 今日收支（Ctrl+C 退出）
+zxt export --json --out backup.json          :: 导出快照（任务/事项/日程/习惯/倒数日/收支/统计）到 UTF-8 文件
+zxt export --json --from 2027-01-01 --to 2027-03-31   :: 日程窗口自己定（每段最多 61 天，自动拆段合并）
+zxt import backup.json --dry-run             :: 预演批量建任务（不写入）
+zxt import tasks.csv --force                 :: CSV 批量建任务（同名也建）
 zxt completion                                :: 查看补全脚本
 zxt api                                       :: 看接口清单
 zxt api GET /countdowns                       :: 直接调任意 REST
 zxt api POST /notes @body.json                :: 请求体写在文件里（终端会吃 JSON 引号，所以推荐 @文件；- 表示从标准输入读）
 ```
 
-全部命令和参数见 `zxt help`。`zxt ls` 的过滤参数：`--status`、`--course`、`--due-before`、`--due-after`、`--due-within N`（N 天内到期）、`--overdue`、`--no-due`、`--q/--keyword 关键词`、`--priority 高|中|低（或 0|1|2）`、`--sort due|priority|est|title`、`--limit N`。退出码：0 成功、1 请求或参数错误（stderr 打印原因）、2 不认识的命令。地址也可用环境变量 `ZXT_URL` 覆盖（形如 `http://127.0.0.1:8787/mcp?t=<令牌>`）。
+全部命令和参数见 `zxt help`。`zxt ls` 的过滤参数：`--status`、`--course`、`--due-before`、`--due-after`、`--due-within N`（N 天内到期）、`--overdue`、`--no-due`、`--q/--keyword 关键词`、`--priority 高|中|低（或 0|1|2）`、`--sort due|priority|est|title`、`--limit N`。退出码：0 成功、1 请求或参数错误（stderr 打印原因）、2 不认识的命令。地址也可用环境变量 `ZXT_URL` 覆盖（形如 `http://127.0.0.1:8787/mcp?t=<令牌>`）。v5.88 新增：`watch [--interval 秒] [--count N] [--no-clear]`（实时看板）、`export [--json] [--out 文件] [--from 日期] [--to 日期]`（导出快照 JSON，`--out` 写 UTF-8 无 BOM 文件）、`import <文件> [--dry-run] [--force] [--source json|csv]`（从导出的 JSON 或 CSV 批量建任务，CSV 表头认中文：标题 / 截止 / 时间 / 预估 / 优先级 / 课程 / 描述 / 步骤 / 链接 / 重复；同名默认跳过，有失败退出码 1）。
 
 > 如果是自己写脚本调用，直接看下面的例子；`zxt api` 也能当 curl 的替代品调试接口。
 
