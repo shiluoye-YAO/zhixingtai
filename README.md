@@ -1,6 +1,6 @@
 # 知行台（Zhixingtai）
 
-一个跑在自己电脑上的学习工作台：任务、日程、专注、记账、习惯、倒数日装在同一个窗口里，数据只存本机 `state.json`，不注册、不上传、断网也能用。当前网页层版本 **v5.89**（外壳同为 5.89）。
+一个跑在自己电脑上的学习工作台：任务、日程、专注、记账、习惯、倒数日装在同一个窗口里，数据只存本机 `state.json`，不注册、不上传、断网也能用。当前网页层版本 **v5.90**（外壳同为 5.90）。
 
 ## 它解决什么问题
 
@@ -20,32 +20,36 @@
 - **本地 REST API**：桌面版内置 `/api/*` 共 35 个接口（读今天 / 周 / 统计 / 任务 / 单条任务 / 日程 / 事项 / 习惯 / 月度收支 / 倒数日 / 搜索 / 排期建议，写任务、改任务、删任务、完成任务、加日程、改日程、删日程、记事项、改事项、删事项、习惯增删改、打卡、取消打卡、倒数日增删改、记账，外加 `POST /api/batch` 批量完成 / 删除 / 改多条；任务的 `POST` / `PATCH` 可带 `desc` / `steps` / `links`），带 `GET /api` 清单和 `GET /api/openapi.json`（20 条路径 / 33 个操作，可导入 Postman）；令牌与 MCP 共用，受只读模式约束，调用写同一份审计；`/api` 与 `/mcp` 请求体上限 4 MB，超了直接回 413 不去分配大缓冲；写接口限流（每秒 40 次、短时可连发 120 次，超了 429 + `Retry-After: 1`，读接口不限），令牌可在设置里一键换新。详见 `REST接口说明.md`
 - **命令行工具 zxt**：`zxt.cmd`（仓库根目录与安装目录都有，内部 `tools/zxt.ps1`，PS 5.1 / 7 通用）——`zxt today` / `ls`（支持 `--priority` / `--overdue` / `--due-within` / `--q` / `--sort` 等过滤） / `add` / `edit` / `done` / `rm`（后两个支持多 id 批量） / `search` / `events` / `ev` / `notes` / `habits` / `habit` / `check` / `uncheck` / `money` / `pay` / `earn` / `countdowns` / `cd` / `plan` / `stats` / `watch`（实时看板：`--interval` 秒一刷，今天日程 + 未完成任务 + 习惯打卡 + 今日收支） / `export`（快照导出：任务 / 事项 / 日程 / 习惯 / 倒数日 / 本月收支 / 统计，`--json --out 文件` 写 UTF-8 快照） / `import`（从导出的 JSON 或 CSV 批量建任务：同名默认跳过、`--dry-run` 预演、`--force` 强建、有失败退出码 1） / `completion` / `api`；发布脚本把它装进用户 PATH，并在 PowerShell profile 写入补全钩子（`zxt <Tab>` 补全命令、参数和枚举值），地址令牌自动读，走本地 REST；碰到写接口 429 会自动等一会儿重试（最多 3 次）
 - **记账 / 习惯 / 倒数日 / 回顾**：收支分类、固定支出、习惯打卡与连续天数、考试答辩倒计时、周回顾告诉你的估时偏紧还是偏松
-- **数据自保**：本地快照、导出 / 导入备份、加密导出（.zxt）、磁盘每日备份、回收站与全局撤销（Ctrl+Z）、清单体检（只读检查逾期堆积 / 估时偏差 / 重复录入）、附件与空间（看占用、清孤儿附件）、运行日志（页面报错不再白屏）
+- **完整备份包（.zxpack）**：设置 → 数据 → 「完整备份（含附件）」把整份状态 + 所有任务附件打成一个二进制包（8 字节魔数 `ZXTPACK1` + 4 字节小端元数据长度 + UTF-8 元数据 JSON + 附件字节区，元数据带 `format` / `version` / `createdAt` / 文件大小与偏移表）；备份时自动隐藏 API Key / 语音凭证 / CalDAV 密码并标注 `__keysHidden`；导入 / 合并时自动识别 `.zxpack` 与旧的 JSON，附件一并还原到本机 IndexedDB（导入和合并都算「有内容」）
+- **搜索索引与统计缓存**：新增 `SearchIndex`（按 `DB.rev` 缓存的轻量倒排索引，覆盖任务 / 事项 / 收支 / 习惯 / 投喂记录 / 提醒 / 专注记录 / 模板 / 倒数日，日程排除自动排期项；`query(kind, kw, limit)` 支持 `limit=0` 不限），命令面板和全局搜索不再全量遍历；统计页 `view-stats.js` 给时间 / 月报 / 峰时 / 周报加了一层按数据 revision 失效的缓存，重复打开不重算
+- **页面级插件 API（用户脚本）**：插件中心内置「用户脚本」面板与代码编辑器——写一段本地 JS 就能用 `Zxt.command(id,title,run,{icon,sub})` 给命令面板加命令（`user.<插件>.<命令>`）、`Zxt.on(事件,fn)` 监听 `task.created` / `task.done` / `event.created` / `note.created` / `habit.checked` / `focus.done` / `state.change` / `app.ready`、`Zxt.style(css)` 注入样式、`Zxt.call(工具,参数)` 调本地 API、`Zxt.storage.get/set/del/keys` 存每插件独立数据、`Zxt.toast/goto/log`；单个插件上限 40 个、代码 60 KB，出错自动撤销它的命令 / 钩子 / 样式并把错误记进 `zxt_plugin_errors_v1`（最多 40 条）
+- **检查更新 / 一键升级（Windows 桌面版）**：设置页多了更新卡片——请求 GitHub Releases 最新版（可用环境变量 `ZHIXINGTAI_UPDATE_API` 改接口地址），比较版本号给出「已是最新 / 有新版本 + 更新说明 + 安装包大小」，一键升级会自动下载 zip（校验 https 或本机回环地址、最多 6 次跳转、跨域去掉令牌）、解压到 `%TEMP%\zxt-update\stage-<新版本>`（自动剥一层顶层目录、拒绝 `..` 路径、跳过 `__MACOSX` 与 `.DS_Store`、必须含根 `知行台.exe` 与 `app/index.html`、坏 zip 与过小文件明确报错）、生成 `apply-update.ps1` 等旧进程退出后 robocopy 覆盖（先备份、失败自动回滚、最多重试 20 次、结束重启，日志写 `update.log`）；令牌自动从环境变量 / 凭证管理器读取
+- **数据自保**：本地快照、导出 / 导入备份、加密导出（.zxt）、**完整备份包 .zxpack（含附件）**、磁盘每日备份、回收站与全局撤销（Ctrl+Z）、清单体检（只读检查逾期堆积 / 估时偏差 / 重复录入）、附件与空间（看占用、清孤儿附件）、运行日志（页面报错不再白屏）
 
 ## 技术栈
 
 | 层 | 用什么 |
 | --- | --- |
-| 界面 | 原生 HTML + CSS + JavaScript，无框架、无构建步骤，41 个脚本按顺序加载 |
+| 界面 | 原生 HTML + CSS + JavaScript，无框架、无构建步骤，49 个脚本按顺序加载 |
 | 桌面外壳 | C# + WebView2，负责窗口、托盘、开机自启、截屏、语音、文件对话框、本地文件读写、本地代理（支持 SSE 流式）；源码在 `shell/`，用 `shell\build.ps1` 重新编译 |
 | 数据 | `localStorage`（键 `zhixingtai_state_v1`）+ 外壳侧的 `state.json`，两边按需同步 |
-| 自检 | 应用内自检 124 项（设置 → 运行自检），外加 `tests/` 下 9 个 Node 单测（306 项断言）、`tests/restlab/RestLab.cs`（96 项本地服务反射集成测试）；一键全测 `tools\test-all.ps1`，GitHub Actions 在 Ubuntu 和 Windows 上各跑一遍 |
+| 自检 | 应用内自检 124 项（设置 → 运行自检），外加 `tests/` 下 13 个 Node 单测（631 项断言）、`tests/restlab/RestLab.cs`（129 项本地服务反射集成测试，含检查更新 / 一键升级的本地桩服务用例）；一键全测 `tools\test-all.ps1`，GitHub Actions 在 Ubuntu 跑 Node 单测、在 Windows 跑全套（Node + 外壳编译 + RestLab） |
 
 ## 目录结构
 
 ```
 app/            网页层，直接就是安装目录里被加载的那份
-  index.html    入口，串行加载 41 个脚本
+  index.html    入口，串行加载 49 个脚本
   css/          样式（四套主题：纸月 / 玻璃 / 墨色 / 纯净）
   js/           视图、存储、解析、MCP、桌面桥接
 tools/          发版脚本（bump-version.ps1 / publish.ps1 / rollback.ps1）+ 命令行工具 zxt.ps1 + PowerShell 补全 zxt-completion.ps1 + 一键全测 test-all.ps1
 zxt.cmd         命令行入口：zxt today / add / done / money …（等价 powershell -File tools\zxt.ps1）
 shell/          C# 桌面外壳源码（ILSpy 反编译已装 exe 回收）+ build.ps1 / README.md
-tests/          Node 单测 9 个（紧急度、四象限、清单体检、回收站包装、流式输出、全权执行多轮、本地 API、zxt 命令行、任务页分段渲染）+ restlab/RestLab.cs（本地服务反射集成测试）
-.github/        CI 工作流（ci.yml：Ubuntu + Windows 各跑一遍 Node 单测）
+tests/          Node 单测 13 个（紧急度、四象限、清单体检、回收站包装、流式输出、全权执行多轮、本地 API、zxt 命令行、任务页分段渲染、完整备份包、搜索索引、页面插件 API、更新界面状态机）+ restlab/RestLab.cs（本地服务反射集成测试）
+.github/        CI 工作流（ci.yml：Ubuntu 跑 Node 单测；Windows 跑 tools\test-all.ps1 全套——Node + 外壳编译 + RestLab）
 使用说明-桌面版.md   面向使用者的完整说明
 REST接口说明.md      本地 REST API 的完整参考（鉴权、返回约定、35 个接口、zxt 命令行、例子）
-更新日志-历史.md     从 v1.50 到 v5.89 的逐版记录
+更新日志-历史.md     从 v1.50 到 v5.90 的逐版记录
 ```
 
 ## 怎么跑
@@ -53,8 +57,8 @@ REST接口说明.md      本地 REST API 的完整参考（鉴权、返回约定
 桌面版是装好的 exe（`知行台.exe` + `app/`）。改完网页层后：
 
 ```powershell
-# 1. 升版本号（改 index.html 里 46 处 ?v=缓存标记）
-powershell -File tools\bump-version.ps1 -Version 5.89
+# 1. 升版本号（改 index.html 里 50 处 ?v=缓存标记）
+powershell -File tools\bump-version.ps1 -Version 5.90
 
 # 2. 备份安装版并覆盖，校验文件数，失败自动回滚
 powershell -File tools\publish.ps1
@@ -66,7 +70,7 @@ powershell -File shell\build.ps1 -Deploy
 powershell -File tools\rollback.ps1
 ```
 
-一键全测：`powershell -File tools\test-all.ps1` 会依次跑 9 个 Node 单测 → 重新编译外壳 → RestLab 96 项本地服务集成测试（需要本机装过知行台，编译要用安装目录里的 WebView2 DLL）；加 `-SkipShell` 只跑 Node 单测（CI 就这么跑，不需要装知行台）。
+一键全测：`powershell -File tools\test-all.ps1` 会依次跑 13 个 Node 单测 → 重新编译外壳（找不到 WebView2 DLL 或 System.Speech 时会自动从 NuGet 下载 / 查 Reference Assemblies，干净机器和 CI 也能编）→ RestLab 129 项本地服务集成测试；加 `-SkipShell` 只跑 Node 单测。GitHub Actions 的 Windows 任务就是跑这套全套，Ubuntu 任务只跑 Node 单测。
 
 也可以直接用浏览器打开 `app/index.html`（`desktop.js` 里有 `window.chrome?.webview` 判空回退），只是托盘、截屏、语音这些外壳能力会缺失。
 

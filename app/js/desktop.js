@@ -145,6 +145,33 @@
         window.ZXT_MCP_CONFIG = p[3] || '';
       }
       if (pending.rotate) { const cb = pending.rotate; pending.rotate = null; try { cb(bad ? { ok: false, error: first.slice(1) } : { ok: true }); } catch (_) { } }
+    } else if (msg.indexOf('update-status|') === 0) {
+      /* v5.90：检查更新 / 一键升级的状态与错误（update-result|json 单独回） */
+      const raw = msg.slice(14);
+      const bad = raw.charAt(0) === '!';
+      const text = bad ? raw.slice(1) : raw;
+      window.ZXT_UPDATE_STATUS = text;
+      if (bad) {
+        const err = { ok: false, error: text };
+        if (pending.updateCheck) { const cb = pending.updateCheck; pending.updateCheck = null; try { cb(err); } catch (_) { } }
+        if (pending.updateApply) { const cb = pending.updateApply; pending.updateApply = null; try { cb(err); } catch (_) { } }
+      }
+      if (pending.updateStatus) { const cb = pending.updateStatus; pending.updateStatus = null; try { cb({ ok: !bad, text: text }); } catch (_) { } }
+    } else if (msg.indexOf('update-result|') === 0) {
+      let data = null;
+      try { data = JSON.parse(msg.slice(14)); } catch (_) { data = { ok: false, error: '外壳返回的更新信息格式不对' }; }
+      window.ZXT_UPDATE = data;
+      if (pending.updateCheck) { const cb = pending.updateCheck; pending.updateCheck = null; try { cb(data); } catch (_) { } }
+    } else if (msg.indexOf('update-progress|') === 0) {
+      const p = msg.split('|');
+      const pct = parseInt(p[1], 10) || 0;
+      const text = p.slice(2).join('|');
+      window.ZXT_UPDATE_PROGRESS = { pct: pct, text: text };
+      if (pending.updateProgress) { try { pending.updateProgress(pct, text); } catch (_) { } }
+    } else if (msg.indexOf('update-applying|') === 0) {
+      const ver = msg.slice(16);
+      window.ZXT_UPDATE_APPLYING = ver;
+      if (pending.updateApply) { const cb = pending.updateApply; pending.updateApply = null; try { cb({ ok: true, version: ver }); } catch (_) { } }
     } else if (msg.indexOf('keyvault|') === 0) {
       const raw = msg.slice(9);
       if (pending.keys) { const cb = pending.keys; pending.keys = null; try { cb(raw); } catch (_) { } }
@@ -506,6 +533,10 @@
     queryTopMost: function () { send('pin?'); },
     /* 换一个本地接口令牌（v5.89）：外壳换完把新地址回传，window.ZXT_MCP_* 跟着更新 */
     rotateMcpToken: function (cb) { pending.rotate = cb || null; send('mcprotate'); },
+    /* v5.90：检查更新 / 一键升级（外壳 Updater.cs：GitHub Releases → 下载校验 → 备份 → 退出后脚本覆盖并重启） */
+    checkUpdate: function (cb) { pending.updateCheck = cb || null; send('updatecheck'); },
+    downloadUpdate: function (cb) { pending.updateApply = cb || null; send('updatedownload'); },
+    onUpdateProgress: function (cb) { pending.updateProgress = cb || null; },
     /* 今日小窗：缩到屏幕右下角，只留此刻和今天时间线 */
     mini: function () { send('mini'); },
     /* 磁盘上的自动备份 */

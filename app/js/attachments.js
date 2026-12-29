@@ -79,15 +79,17 @@ const Attach = (() => {
 
   const newId = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-  const put = async (file) => {
+  /* 按给定记录整条写入（完整备份包导入时用原 id 写回，任务里的附件引用才对得上） */
+  const putRecord = async (src) => {
+    if (!src || !src.blob) throw new Error('附件记录不完整');
     const d = await db();
     const rec = {
-      id: newId(),
-      name: file.name || '未命名',
-      size: file.size || 0,
-      type: file.type || '',
-      at: Date.now(),
-      blob: file
+      id: String(src.id || newId()),
+      name: src.name || '未命名',
+      size: Number(src.size) || (Number(src.blob.size) || 0),
+      type: src.type || '',
+      at: Number(src.at) || Date.now(),
+      blob: src.blob
     };
     await new Promise((res, rej) => {
       const t = d.transaction(STORE, 'readwrite');
@@ -96,6 +98,18 @@ const Attach = (() => {
       t.onerror = () => rej(t.error || new Error('写附件失败'));
     });
     return { id: rec.id, name: rec.name, size: rec.size, type: rec.type, at: rec.at };
+  };
+
+  const put = async (file) => {
+    const rec = {
+      id: newId(),
+      name: file.name || '未命名',
+      size: file.size || 0,
+      type: file.type || '',
+      at: Date.now(),
+      blob: file
+    };
+    return putRecord(rec);
   };
 
   const get = async (id) => {
@@ -191,5 +205,5 @@ const Attach = (() => {
     return { n, bytes };
   };
 
-  return { put, get, del, all, stats, report, refsOf, open, download, sweep, checkFile, human, icon, ext, keyOf, sumSize, merge, supported, MAX_FILE, MAX_TOTAL };
+  return { put, putRecord, get, del, all, stats, report, refsOf, open, download, sweep, checkFile, human, icon, ext, keyOf, sumSize, merge, supported, MAX_FILE, MAX_TOTAL };
 })();

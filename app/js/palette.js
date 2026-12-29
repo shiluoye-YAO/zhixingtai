@@ -16,7 +16,8 @@ const Palette = (() => {
     { id: 'new.money', title: '记一笔', sub: '记账 · 今天花了多少', icon: '¥', run: () => { App.goto('money'); setTimeout(() => { const b = document.querySelector('[data-act="money.quick"]'); if (b) b.click(); }, 80); } },
     { id: 'new.cd', title: '新建倒数日', sub: '倒数 · 还有几天', icon: '⌛', run: () => { App.ACTIONS['cd.add'] && App.ACTIONS['cd.add'](); } },
     { id: 'open.automation', title: '自动化工作流', sub: '设置 · 规则、触发、动作', icon: '⚡', run: () => { if (typeof Automation !== 'undefined') Automation.open(); } },
-    { id: 'open.plugins', title: '插件中心', sub: '设置 · 飞书、钉钉、Webhook', icon: '◈', run: () => { if (typeof Plugins !== 'undefined') Plugins.open(); } },
+    { id: 'open.plugins', title: '插件中心', sub: '设置 · 飞书、钉钉、Webhook、页面脚本', icon: '◈', run: () => { if (typeof Plugins !== 'undefined') Plugins.open(); } },
+    { id: 'open.userplugins', title: '页面插件（用户脚本）', sub: '插件 · 自己写脚本加命令、钩子、样式', icon: '🧩', run: () => { if (typeof UserPlugins !== 'undefined') UserPlugins.openCenter(); } },
     { id: 'cloud.sync', title: '跨设备同步一次', sub: '同步 · 电脑和手机合并任务与日程', icon: '⇅', run: () => { App.ACTIONS['cloud.sync'] && App.ACTIONS['cloud.sync'](); } },
     { id: 'cloud.open', title: '配置跨设备同步', sub: '同步 · WebDAV、加密口令', icon: '⇅', run: () => { if (typeof CloudSync !== 'undefined') CloudSync.open(); } },
     { id: 'open.market', title: '模型接口市场', sub: '模型 · 36 个预设，一键加入', icon: '◇', run: () => { App.goto('model'); setTimeout(() => App.ACTIONS['model.market'] && App.ACTIONS['model.market'](), 60); } },
@@ -58,7 +59,8 @@ const Palette = (() => {
       if (t.indexOf(query) >= 0) return 50;
       return -1;
     };
-    (DB.state.tasks || []).forEach(t => {
+    const cand = (kind) => (typeof SearchIndex !== 'undefined' && SearchIndex.query) ? SearchIndex.query(kind, query, 0) : [];
+    cand('tasks').forEach(t => {
       if (!t) return;
       const sc = Math.max(score(t.title), score(t.course));
       if (sc < 0) return;
@@ -68,7 +70,7 @@ const Palette = (() => {
         run: () => { App.goto('study'); setTimeout(() => ViewStudy.openForm(t.id), 60); }
       });
     });
-    (DB.state.events || []).forEach(e => {
+    cand('events').forEach(e => {
       if (!e || e.auto) return;
       const sc = Math.max(score(e.title), score(e.place), score(e.type));
       if (sc < 0) return;
@@ -78,7 +80,7 @@ const Palette = (() => {
         run: () => { App.goto('calendar'); setTimeout(() => ViewCalendar.openForm(e.id, e.date), 60); }
       });
     });
-    (DB.state.notes || []).forEach(n => {
+    cand('notes').forEach(n => {
       if (!n) return;
       const sc = Math.max(score(n.title), score(n.content), score(n.text));
       if (sc < 0) return;
@@ -138,13 +140,15 @@ const Palette = (() => {
     if (cur) { try { cur.scrollIntoView({ block: 'nearest' }); } catch (_) { } }
   };
 
+  const userCmds = () => (typeof UserPlugins !== 'undefined' && UserPlugins.commands) ? UserPlugins.commands() : [];
+
   const render = () => {
     const q = input.value.trim();
     if (!q) {
-      items = COMMANDS.slice(0, 8).concat(navItems()).slice(0, 14);
+      items = COMMANDS.slice(0, 9).concat(navItems(), userCmds().slice(0, 2)).slice(0, 16);
     } else {
       const low = q.toLowerCase();
-      const cmds = COMMANDS.concat(navItems()).filter(c => (c.title + ' ' + c.sub).toLowerCase().indexOf(low) >= 0);
+      const cmds = COMMANDS.concat(navItems(), userCmds()).filter(c => (c.title + ' ' + c.sub).toLowerCase().indexOf(low) >= 0);
       items = cmds.concat(searchItems(q));
       if (!items.length) {
         items = [{

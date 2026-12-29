@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 class RestLab
@@ -177,7 +180,7 @@ class RestLab
         Dictionary<string, object> idx = Dict(body);
         System.Collections.ArrayList eps = idx["endpoints"] as System.Collections.ArrayList;
         Check(st == 200 && (string)idx["name"] == "zhixingtai-rest" && eps != null && eps.Count == 35, "GET /api 索引 35 个接口", st + " n=" + (eps == null ? -1 : eps.Count));
-        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.89") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
+        Check(meta.IndexOf("api=1") >= 0 && meta.IndexOf("ver=5.90") >= 0 && meta.IndexOf("acao=*") >= 0, "响应头 X-Zxt-Api/Version/CORS", meta);
 
         body = Req("GET", "/api/today" + T, null, null, null, out st, out meta);
         Check(st == 200 && body == "{\"date\":\"2026-12-29\",\"counts\":{\"events\":1}}", "GET /api/today 原样返回数据", body);
@@ -376,7 +379,7 @@ class RestLab
         /* ==== v5.87：MCP 工具对齐 REST（32 个）+ 资源 7 + 提示词 5 ==== */
         calls.Clear();
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.89\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
+        Check(st == 200 && body.IndexOf("\"serverInfo\"") >= 0 && body.IndexOf("\"version\":\"5.90\"") >= 0 && body.IndexOf("\"protocolVersion\":\"2025-03-26\"") >= 0, "MCP initialize（版本 5.89，回显协议版本）", st + " " + body.Substring(0, Math.Min(160, body.Length)));
 
         body = Req("POST", "/mcp?t=" + token, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null, null, out st, out meta);
         Dictionary<string, object> tl = Dict(body);
@@ -497,7 +500,227 @@ class RestLab
         body = Req("POST", "/mcp?t=" + oldToken, "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"}", null, null, out st, out meta);
         Check(st == 401, "旧 MCP 地址同样 401", st.ToString());
         body = Req("POST", "/mcp?t=" + newToken, "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"initialize\"}", null, null, out st, out meta);
-        Check(st == 200 && body.IndexOf("\"version\":\"5.89\"") >= 0, "新 MCP 地址可用（版本 5.89）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
+        Check(st == 200 && body.IndexOf("\"version\":\"5.90\"") >= 0, "新 MCP 地址可用（版本 5.90）", st + " " + body.Substring(0, Math.Min(120, body.Length)));
+        TestUpdater();
+    }
+
+    /* ==== v5.90：安装包检查更新 / 一键升级（本机 stub HTTP 服务，不走外网） ==== */
+    class StubHttp
+    {
+        TcpListener listener;
+        Thread thread;
+        volatile bool stop;
+        public int Port;
+        public Dictionary<string, byte[]> Routes = new Dictionary<string, byte[]>();
+
+        public void Start()
+        {
+            listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            thread = new Thread(Loop);
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        void Loop()
+        {
+            while (!stop)
+            {
+                TcpClient c;
+                try { c = listener.AcceptTcpClient(); } catch { break; }
+                try
+                {
+                    using (c)
+                    using (NetworkStream ns = c.GetStream())
+                    {
+                        ns.ReadTimeout = 3000;
+                        StringBuilder sb = new StringBuilder();
+                        byte[] buf = new byte[4096];
+                        while (true)
+                        {
+                            int n = ns.Read(buf, 0, buf.Length);
+                            if (n <= 0) break;
+                            sb.Append(Encoding.ASCII.GetString(buf, 0, n));
+                            if (sb.ToString().IndexOf("\r\n\r\n") >= 0) break;
+                            if (sb.Length > 65536) break;
+                        }
+                        string line = sb.ToString().Split('\n')[0].Trim();
+                        string[] parts = line.Split(' ');
+                        string path = (parts.Length > 1) ? parts[1].Split('?')[0] : "/";
+                        byte[] body;
+                        int code = Routes.TryGetValue(path, out body) ? 200 : 404;
+                        if (body == null) body = Encoding.UTF8.GetBytes("{\"message\":\"Not Found\"}");
+                        string ctype = path.EndsWith(".zip") ? "application/zip" : "application/json; charset=utf-8";
+                        string head = "HTTP/1.1 " + code + (code == 200 ? " OK" : " Not Found") + "\r\nContent-Type: " + ctype + "\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n";
+                        byte[] hb = Encoding.ASCII.GetBytes(head);
+                        ns.Write(hb, 0, hb.Length);
+                        ns.Write(body, 0, body.Length);
+                        ns.Flush();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public void Stop() { stop = true; try { listener.Stop(); } catch { } }
+        public void PutJson(string path, string json) { Routes[path] = Encoding.UTF8.GetBytes(json); }
+    }
+
+    static byte[] MakeZip(string[] names, string[] contents)
+    {
+        using (MemoryStream ms = new MemoryStream())
+        {
+            using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            {
+                for (int i = 0; i < names.Length; i++)
+                {
+                    ZipArchiveEntry e = za.CreateEntry(names[i]);
+                    using (Stream s = e.Open())
+                    {
+                        byte[] b = Encoding.UTF8.GetBytes(contents[i]);
+                        s.Write(b, 0, b.Length);
+                    }
+                }
+            }
+            return ms.ToArray();
+        }
+    }
+
+    static object CallStatic(Type t, string name, params object[] args)
+    {
+        MethodInfo m = t.GetMethod(name, BindingFlags.Public | BindingFlags.Static);
+        return m.Invoke(null, args);
+    }
+
+    static object PropOf(object obj, string name)
+    {
+        return obj.GetType().GetProperty(name).GetValue(obj, null);
+    }
+
+    static void TestUpdater()
+    {
+        Type upd = srvType.Assembly.GetType("Zhixingtai.Updater");
+        Check(upd != null, "Updater 类型存在（外壳 5.90）", "");
+        if (upd == null) return;
+        string curVer = (string)CallStatic(upd, "CurrentVersionText");
+        Check(curVer == "5.90", "CurrentVersionText 读程序集版本 = 5.90", curVer);
+        Check((int)CallStatic(upd, "CompareVersions", "5.91", "5.90") == 1, "版本比较 5.91 > 5.90", "");
+        Check((int)CallStatic(upd, "CompareVersions", "5.90", "5.90") == 0, "版本比较 5.90 = 5.90", "");
+        Check((int)CallStatic(upd, "CompareVersions", "5.90", "5.91") == -1, "版本比较 5.90 < 5.91", "");
+        Check((int)CallStatic(upd, "CompareVersions", "v5.100", "v5.99") == 1, "版本按数字比（100 > 99）", "");
+        Check((string)CallStatic(upd, "ParseVersionText", "v5.91-rc1") == "5.91", "ParseVersionText 支持 v 前缀与后缀", "");
+        Check((string)CallStatic(upd, "ParseVersionText", "release-1.0") == "", "ParseVersionText 无数字返回空", "");
+
+        string pad = new string('x', 300);
+        byte[] goodZip = MakeZip(new string[] { "知行台.exe", "app/index.html", "app/js/app.js", "mcp-stdio.ps1" },
+            new string[] { "EXE-5.91-" + pad, "<html>v591</html>", "// app", "# stdio" });
+        byte[] folderZip = MakeZip(new string[] { "zhixingtai-5.91/知行台.exe", "zhixingtai-5.91/app/index.html" },
+            new string[] { "EXE-FOLDER-" + pad, "<html>folder</html>" });
+        byte[] slipZip = MakeZip(new string[] { "知行台.exe", "app/index.html", "../evil.txt" },
+            new string[] { "EXE-" + pad, "<html></html>", "evil" });
+        byte[] noExeZip = MakeZip(new string[] { "readme.txt" }, new string[] { "readme" });
+
+        StubHttp stub = new StubHttp();
+        stub.Start();
+        string oldApi = Environment.GetEnvironmentVariable("ZHIXINGTAI_UPDATE_API");
+        try
+        {
+            string b = "http://127.0.0.1:" + stub.Port;
+            stub.Routes["/good/asset.zip"] = goodZip;
+            stub.Routes["/folder/asset.zip"] = folderZip;
+            stub.Routes["/slip/asset.zip"] = slipZip;
+            stub.Routes["/noexe/asset.zip"] = noExeZip;
+            stub.Routes["/corrupt/asset.zip"] = Encoding.UTF8.GetBytes("this-is-not-a-zip-" + pad);
+            stub.PutJson("/good/releases/latest", "{\"tag_name\":\"v5.91\",\"name\":\"知行台 v5.91\",\"body\":\"第一行\\n- 新功能\",\"published_at\":\"2026-12-29T08:00:00Z\",\"html_url\":\"https://github.com/shiluoye-YAO/zhixingtai/releases/tag/v5.91\",\"assets\":[{\"name\":\"notes.txt\",\"url\":\"" + b + "/good/notes.txt\",\"browser_download_url\":\"" + b + "/good/notes.txt\",\"size\":10},{\"name\":\"zhixingtai-5.91-win-x64.zip\",\"url\":\"" + b + "/good/assets/2\",\"browser_download_url\":\"" + b + "/good/asset.zip\",\"size\":" + goodZip.Length + "}]}");
+            stub.PutJson("/old/releases/latest", "{\"tag_name\":\"v5.90\",\"name\":\"v5.90\",\"body\":\"\",\"assets\":[]}");
+            stub.PutJson("/noasset/releases/latest", "{\"tag_name\":\"v5.92\",\"name\":\"v5.92\",\"body\":\"\",\"assets\":[]}");
+            stub.PutJson("/evil/releases/latest", "{\"tag_name\":\"v5.92\",\"name\":\"v5.92\",\"body\":\"\",\"assets\":[{\"name\":\"z-5.92.zip\",\"url\":\"https://example.com/a\",\"browser_download_url\":\"http://example.com/z-5.92.zip\",\"size\":999}]}");
+            stub.PutJson("/folder/releases/latest", "{\"tag_name\":\"v5.93\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.93-win-x64.zip\",\"url\":\"" + b + "/folder/assets/1\",\"browser_download_url\":\"" + b + "/folder/asset.zip\",\"size\":" + folderZip.Length + "}]}");
+            stub.PutJson("/slip/releases/latest", "{\"tag_name\":\"v5.94\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.94-win-x64.zip\",\"url\":\"" + b + "/slip/assets/1\",\"browser_download_url\":\"" + b + "/slip/asset.zip\",\"size\":" + slipZip.Length + "}]}");
+            stub.PutJson("/noexe/releases/latest", "{\"tag_name\":\"v5.95\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.95-win-x64.zip\",\"url\":\"" + b + "/noexe/assets/1\",\"browser_download_url\":\"" + b + "/noexe/asset.zip\",\"size\":" + noExeZip.Length + "}]}");
+            stub.PutJson("/corrupt/releases/latest", "{\"tag_name\":\"v5.96\",\"body\":\"\",\"assets\":[{\"name\":\"zhixingtai-5.96-win-x64.zip\",\"url\":\"" + b + "/corrupt/assets/1\",\"browser_download_url\":\"" + b + "/corrupt/asset.zip\",\"size\":999}]}");
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/good");
+            object info = CallStatic(upd, "Check");
+            Check((bool)PropOf(info, "ok"), "Check 成功", (string)PropOf(info, "error"));
+            Check((string)PropOf(info, "latest") == "5.91", "Check 解析最新版本 5.91", (string)PropOf(info, "latest"));
+            Check((bool)PropOf(info, "hasUpdate"), "Check 判断有新版本", "");
+            Check((string)PropOf(info, "assetName") == "zhixingtai-5.91-win-x64.zip", "Check 优先选带版本号的 zip 资产（跳过 txt）", (string)PropOf(info, "assetName"));
+            Check((long)PropOf(info, "assetSize") == goodZip.Length, "Check 带回安装包大小", PropOf(info, "assetSize").ToString());
+            Check(((string)PropOf(info, "notes")).IndexOf("新功能") >= 0, "Check 带回更新说明", "");
+            Check(((string)PropOf(info, "htmlUrl")).IndexOf("releases/tag/v5.91") >= 0, "Check 带回发布页地址", "");
+
+            List<int> pcts = new List<int>();
+            List<string> ptexts = new List<string>();
+            string stage = (string)CallStatic(upd, "DownloadAndStage", info, (Action<int, string>)((p, t) => { pcts.Add(p); ptexts.Add(t); }));
+            Check(!string.IsNullOrEmpty(stage) && Directory.Exists(stage), "DownloadAndStage 返回解压目录", stage ?? "");
+            Check(File.Exists(Path.Combine(stage, "知行台.exe")), "解压出 知行台.exe", stage);
+            Check(File.Exists(Path.Combine(stage, "app", "index.html")), "解压出 app/index.html", "");
+            string exeText = File.ReadAllText(Path.Combine(stage, "知行台.exe"), Encoding.UTF8);
+            Check(exeText.IndexOf("EXE-5.91") == 0, "exe 内容一致", exeText.Substring(0, Math.Min(20, exeText.Length)));
+            Check(File.Exists(Path.Combine(stage, "mcp-stdio.ps1")), "其它脚本一并解压", "");
+            Check(pcts.Count > 0 && pcts[pcts.Count - 1] == 100, "进度走到 100%", pcts.Count > 0 ? pcts[pcts.Count - 1].ToString() : "none");
+            Check(ptexts[ptexts.Count - 1].IndexOf("校验通过") >= 0, "最后一条进度是校验通过", ptexts.Count > 0 ? ptexts[ptexts.Count - 1] : "");
+            Check(!File.Exists(Path.Combine(Path.GetDirectoryName(stage), "evil.txt")), "正常包不会解出多余文件", "");
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/old");
+            object infoOld = CallStatic(upd, "Check");
+            Check((bool)PropOf(infoOld, "ok") && !(bool)PropOf(infoOld, "hasUpdate"), "同版本判定无需更新", (string)PropOf(infoOld, "error"));
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/missing");
+            object info404 = CallStatic(upd, "Check");
+            Check(!(bool)PropOf(info404, "ok") && ((string)PropOf(info404, "error")).IndexOf("404") >= 0, "404 给出明确错误", (string)PropOf(info404, "error"));
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/noasset");
+            object infoNoAsset = CallStatic(upd, "Check");
+            string errNoAsset = "";
+            try { CallStatic(upd, "DownloadAndStage", infoNoAsset, (Action<int, string>)null); } catch (TargetInvocationException tie) { errNoAsset = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check(errNoAsset.IndexOf("没有 zip 安装包") >= 0, "没有 zip 资产时拒绝升级", errNoAsset);
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/evil");
+            object infoEvil = CallStatic(upd, "Check");
+            string errEvil = "";
+            try { CallStatic(upd, "DownloadAndStage", infoEvil, (Action<int, string>)null); } catch (TargetInvocationException tie) { errEvil = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check(errEvil.IndexOf("必须是 https") >= 0, "非 https 下载地址被拦截", errEvil);
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/slip");
+            object infoSlip = CallStatic(upd, "Check");
+            string errSlip = "";
+            try { CallStatic(upd, "DownloadAndStage", infoSlip, (Action<int, string>)null); } catch (TargetInvocationException tie) { errSlip = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check(errSlip.IndexOf("不安全的路径") >= 0, "zip 路径穿越被拦截", errSlip);
+            Check(!File.Exists(Path.Combine(Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "zxt-update", "stage-5.94")), "evil.txt")), "穿越文件没有被写出", "");
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/folder");
+            object infoFolder = CallStatic(upd, "Check");
+            string stageFolder = (string)CallStatic(upd, "DownloadAndStage", infoFolder, (Action<int, string>)null);
+            Check(File.Exists(Path.Combine(stageFolder, "知行台.exe")) && File.Exists(Path.Combine(stageFolder, "app", "index.html")), "带一层目录的安装包自动去壳", stageFolder ?? "");
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/noexe");
+            object infoNoExe = CallStatic(upd, "Check");
+            string errNoExe = "";
+            try { CallStatic(upd, "DownloadAndStage", infoNoExe, (Action<int, string>)null); } catch (TargetInvocationException tie) { errNoExe = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check(errNoExe.IndexOf("缺少 知行台.exe") >= 0, "缺 exe 的压缩包被拒绝", errNoExe);
+
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/corrupt");
+            object infoCorrupt = CallStatic(upd, "Check");
+            string errCorrupt = "";
+            try { CallStatic(upd, "DownloadAndStage", infoCorrupt, (Action<int, string>)null); } catch (TargetInvocationException tie) { errCorrupt = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check(errCorrupt.IndexOf("不是有效的 zip") >= 0, "坏 zip 给出明确错误", errCorrupt);
+
+            stub.PutJson("/gone/releases/latest", "{\"tag_name\":\"v5.97\",\"body\":\"\",\"assets\":[{\"name\":\"z-5.97.zip\",\"url\":\"" + b + "/gone/assets/1\",\"browser_download_url\":\"" + b + "/gone/none.zip\",\"size\":999}]}");
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", b + "/gone");
+            object infoGone = CallStatic(upd, "Check");
+            string errGone = "";
+            try { CallStatic(upd, "DownloadAndStage", infoGone, (Action<int, string>)null); } catch (TargetInvocationException tie) { errGone = tie.InnerException != null ? tie.InnerException.Message : tie.Message; }
+            Check(errGone.IndexOf("404") >= 0, "安装包地址 404 给出明确错误", errGone);
+        }
+        finally
+        {
+            stub.Stop();
+            Environment.SetEnvironmentVariable("ZHIXINGTAI_UPDATE_API", oldApi);
+            try { string ud = Path.Combine(Path.GetTempPath(), "zxt-update"); if (Directory.Exists(ud)) Directory.Delete(ud, true); } catch { }
+        }
     }
 
     static void Main(string[] args)

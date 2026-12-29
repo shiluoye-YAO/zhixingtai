@@ -1,12 +1,80 @@
 /* ============ 统计 · 回顾 ============ */
 const ViewStats = {
   _range: 14,
+  _rev: -1,
+  _studyRev: -1,
+  _studyMap: {},
+  _coreCache: null,
+  _coreBuilds: 0,
+
+  _dataRev() { return (typeof DB !== 'undefined' && typeof DB.rev === 'function') ? DB.rev() : 0; },
+
+  /* 统计页的核心中间结果（专注、任务、估时校准、按月汇总）按 DB.rev 缓存：
+     数据没变就切 14/30 天、翻月对比、来回切页面都不重算 */
+  _core() {
+    const r = this._dataRev();
+    if (this._coreCache && this._rev === r) return this._coreCache;
+    const S = DB.state || {};
+    const iso = U.todayISO();
+    const focusAll = (S.focusLog || []).filter(f => f && Number(f.min) > 0);
+    const focusByDate = {}, focusByMonth = {};
+    const focusHours = new Array(24).fill(0);
+    let focusHourSrc = 0;
+    for (const f of focusAll) {
+      const m = Number(f.min) || 0;
+      const d = String(f.date || '');
+      if (d) {
+        focusByDate[d] = (focusByDate[d] || 0) + m;
+        const k = d.slice(0, 7);
+        focusByMonth[k] = (focusByMonth[k] || 0) + m;
+      }
+      if (f.at) {
+        const dt = new Date(Number(f.at));
+        if (!isNaN(dt.getTime())) { focusHours[dt.getHours()] += Math.max(1, m); focusHourSrc++; }
+      }
+    }
+    const focusSorted = focusAll.slice().sort((a, b) => Number(b.at || b.endedAt || 0) - Number(a.at || a.endedAt || 0));
+    const tasksAll = S.tasks || [];
+    let tasksDone = 0, calN = 0, calEst = 0, calSpent = 0;
+    const doneByMonth = {};
+    const taskById = new Map();
+    for (const t of tasksAll) {
+      if (!t) continue;
+      if (t.id) taskById.set(t.id, t);
+      if (t.status !== 'done') continue;
+      tasksDone++;
+      const k = String(t.doneAt || '').slice(0, 7);
+      if (k) doneByMonth[k] = (doneByMonth[k] || 0) + 1;
+      if (Number(t.spent) >= 5 && Number(t.est) >= 10) {
+        calN++; calEst += Number(t.est); calSpent += Number(t.spent);
+      }
+    }
+    this._coreBuilds++;
+    this._rev = r;
+    this._coreCache = { iso, focusAll, focusByDate, focusByMonth, focusHours, focusHourSrc, focusSorted, tasksAll, tasksDone, calN, calEst, calSpent, doneByMonth, taskById, moneyMonth: {} };
+    return this._coreCache;
+  },
+
+  _moneyOf(k) {
+    const core = this._core();
+    if (!core.moneyMonth[k]) core.moneyMonth[k] = (DB.moneyMonth ? DB.moneyMonth(k) : { out: 0, in: 0 });
+    return core.moneyMonth[k];
+  },
+
+  _cacheInfo() {
+    const core = this._core();
+    return { coreBuilds: this._coreBuilds, rev: this._rev, studies: Object.keys(this._studyMap).length, focus: core.focusAll.length, tasks: core.tasksAll.length };
+  },
 
   dayStudy(iso) {
+    const r = this._dataRev();
+    if (this._studyRev !== r) { this._studyRev = r; this._studyMap = {}; }
+    if (Object.prototype.hasOwnProperty.call(this._studyMap, iso)) return this._studyMap[iso];
     const mins = DB.eventsOn(iso).reduce((s, x) => {
       if (!(x.ev.auto || x.ev.type === '安排')) return s;
       return s + Math.max(0, U.toMin(x.ev.end) - U.toMin(x.ev.start));
     }, 0);
+    this._studyMap[iso] = mins;
     return mins;
   },
 
@@ -14,12 +82,15 @@ const ViewStats = {
   timeCard(iso) {
     const s = DB.state.settings || {};
     const goal = Math.max(15, Number(s.focusGoal) || 120);
-    const all = (DB.state.focusLog || []).filter(f => f && Number(f.min) > 0);
-    const today = all.filter(f => (f.date || '') === iso).reduce((a, f) => a + Number(f.min || 0), 0);
-    const week = all.filter(f => (f.date || '') >= U.addDays(iso, -6) && (f.date || '') <= iso).reduce((a, f) => a + Number(f.min || 0), 0);
-    const list = all.slice().sort((a, b) => Number(b.at || b.endedAt || 0) - Number(a.at || a.endedAt || 0)).slice(0, 8);
+    const core = this._core();
+    const all = core.focusAll;
+    const today = (core.focusByDate[iso] || 0);
+    const weekFrom = U.addDays(iso, -6);
+    let week = 0;
+    for (const f of all) { const d = f.date || ''; if (d >= weekFrom && d <= iso) week += Number(f.min || 0); }
+    const list = core.focusSorted.slice(0, 8);
     const rows = list.map(f => {
-      const task = f.taskId ? DB.state.tasks.find(t => t.id === f.taskId) : null;
+      const task = f.taskId ? core.taskById.get(f.taskId) : null;
       const at = Number(f.at || f.endedAt || f.startedAt || 0);
       const d = at ? new Date(at) : null;
       const when = d && !isNaN(d.getTime()) ? `${U.pad2(d.getHours())}:${U.pad2(d.getMinutes())}` : '—';
@@ -69,27 +140,27 @@ const ViewStats = {
       else if (i > 0) break;
     }
 
-    const focus7 = DB.state.focusLog.filter(f => f.date >= U.addDays(iso, -6));
+    const focus7 = core.focusAll.filter(f => f.date >= U.addDays(iso, -6));
     const focusMin = focus7.reduce((s, f) => s + f.min, 0);
-    const tasksAll = DB.state.tasks;
-    const tasksDone = tasksAll.filter(t => t.status === 'done').length;
+    const tasksAll = core.tasksAll;
+    const tasksDone = core.tasksDone;
     const doneRate = tasksAll.length ? Math.round(tasksDone / tasksAll.length * 100) : 0;
-    const money = DB.moneyMonth(iso.slice(0, 7));
+    const money = this._moneyOf(iso.slice(0, 7));
     const budget = Number(DB.state.settings.moneyBudget) || 0;
     const hs = DB.state.habits;
     const hDone = hs.filter(h => DB.isChecked(h.id, iso)).length;
 
     /* 估时校准：只拿「完成 + 真计过时」的任务，避免拿没动过的任务瞎平均 */
-    const calList = tasksAll.filter(t => t.status === 'done' && Number(t.spent) >= 5 && Number(t.est) >= 10);
-    const calEst = calList.reduce((s, t) => s + Number(t.est), 0);
-    const calSpent = calList.reduce((s, t) => s + Number(t.spent), 0);
+    const calN = core.calN;
+    const calEst = core.calEst;
+    const calSpent = core.calSpent;
     const calRatio = calEst ? calSpent / calEst : 0;
     const calCard = `<div class="card card-pad" style="margin-top:14px">
       <div class="card-head"><h3>估时准不准 <span class="hint">拿计时过的已完成任务对比，帮你下次估得更稳</span></h3></div>
-      ${calList.length >= 2 ? `<div class="row" style="gap:26px;flex-wrap:wrap;align-items:flex-end">
-        <div><span class="small muted">样本</span><div><b style="font-size:22px">${calList.length}</b> <span class="small muted">个任务</span></div></div>
-        <div><span class="small muted">平均估时</span><div><b style="font-size:22px">${U.fmtDur(Math.round(calEst / calList.length))}</b></div></div>
-        <div><span class="small muted">平均实际</span><div><b style="font-size:22px;color:${calRatio > 1.1 ? 'var(--danger)' : calRatio < 0.9 ? 'var(--ok)' : 'var(--text)'}">${U.fmtDur(Math.round(calSpent / calList.length))}</b></div></div>
+      ${calN >= 2 ? `<div class="row" style="gap:26px;flex-wrap:wrap;align-items:flex-end">
+        <div><span class="small muted">样本</span><div><b style="font-size:22px">${calN}</b> <span class="small muted">个任务</span></div></div>
+        <div><span class="small muted">平均估时</span><div><b style="font-size:22px">${U.fmtDur(Math.round(calEst / calN))}</b></div></div>
+        <div><span class="small muted">平均实际</span><div><b style="font-size:22px;color:${calRatio > 1.1 ? 'var(--danger)' : calRatio < 0.9 ? 'var(--ok)' : 'var(--text)'}">${U.fmtDur(Math.round(calSpent / calN))}</b></div></div>
       </div>
       <p class="small" style="margin:9px 0 0;color:var(--text-2)">${calRatio > 1.1
         ? `你通常要多花 <b>${Math.round((calRatio - 1) * 100)}%</b> 的时间；下次估时按 <b>×${calRatio.toFixed(1)}</b> 算，排期会更接近真实。`
@@ -100,7 +171,7 @@ const ViewStats = {
         <button class="btn btn-sm" data-act="stats.applyRatio" data-r="${calRatio.toFixed(2)}">按 ×${Math.min(2, Math.max(0.8, calRatio)).toFixed(1)} 调整排期</button>
         <span class="small muted">当前系数 ×${(Number(DB.state.settings.buffer) || 1).toFixed(1)}，改完会立刻重排</span>
       </div>` : ''}`
-        : `<p class="small muted" style="margin:0">再完成 ${Math.max(0, 2 - calList.length)} 个任务、并用「▶ 专注」计过时，这里就会显示你估得偏紧还是偏松。</p>`}
+        : `<p class="small muted" style="margin:0">再完成 ${Math.max(0, 2 - calN)} 个任务、并用「▶ 专注」计过时，这里就会显示你估得偏紧还是偏松。</p>`}
     </div>`;
 
     const kpis = `<div class="grid g4">
@@ -234,15 +305,9 @@ const ViewStats = {
 
   /* 什么时候最清醒：拿专注记录和安排块反推 24 小时分布 */
   peakData(iso) {
-    const h = new Array(24).fill(0);
-    let src = 0;
-    (DB.state.focusLog || []).forEach(f => {
-      if (!f.at) return;
-      const d = new Date(Number(f.at));
-      if (isNaN(d.getTime())) return;
-      h[d.getHours()] += Math.max(1, Number(f.min) || 0);
-      src++;
-    });
+    const core = this._core();
+    const h = core.focusHours.slice();
+    const src = core.focusHourSrc;
     if (!src) {
       /* 没有专注记录：用日历里安排块的时间段摊到小时上 */
       for (let i = 0; i < 28; i++) {
@@ -303,6 +368,7 @@ const ViewStats = {
   monthCard(iso) {
     const key = iso.slice(0, 7);
     const prevKey = U.addDays(key + '-01', -1).slice(0, 7);
+    const core = this._core();
     const studyOf = (k) => {
       const [y, m] = k.split('-').map(Number);
       const dim = new Date(y, m, 0).getDate();
@@ -314,9 +380,9 @@ const ViewStats = {
       }
       return sum;
     };
-    const focusOf = (k) => DB.state.focusLog.filter(f => (f.date || '').slice(0, 7) === k).reduce((a, f) => a + f.min, 0);
-    const moneyOf = (k) => (DB.moneyMonth ? DB.moneyMonth(k) : { out: 0, in: 0 });
-    const doneOf = (k) => DB.state.tasks.filter(t => t.status === 'done' && (t.doneAt || '').slice(0, 7) === k).length;
+    const focusOf = (k) => Number(core.focusByMonth[k]) || 0;
+    const moneyOf = (k) => this._moneyOf(k);
+    const doneOf = (k) => Number(core.doneByMonth[k]) || 0;
     const habitOf = (k) => {
       const hs = DB.state.habits || [];
       if (!hs.length) return 0;
@@ -360,17 +426,19 @@ const ViewStats = {
     const days = [];
     for (let i = n - 1; i >= 0; i--) days.push(U.addDays(iso, -i));
     const mins = days.reduce((s, d) => s + this.dayStudy(d), 0);
-    const focus = DB.state.focusLog.filter(f => f.date >= U.addDays(iso, -6));
-    const money = DB.moneyMonth(iso.slice(0, 7));
+    const core = this._core();
+    const from = U.addDays(iso, -6);
+    const focus = core.focusAll.filter(f => f.date >= from);
+    const money = this._moneyOf(iso.slice(0, 7));
     const hs = DB.state.habits;
     const habitBits = hs.map(h => `${h.name} : ${DB.habitRate(h.id, 7).hit}/7 天`).join('；') || '还没建习惯';
-    const openTasks = DB.state.tasks.filter(t => t.status !== 'done');
-    const doneTasks = DB.state.tasks.filter(t => t.status === 'done');
+    const openTasks = core.tasksAll.filter(t => t.status !== 'done');
+    const doneTasks = core.tasksDone;
     const lines = [
       `这周（${U.fmtShort(days[0])}–${U.fmtShort(days[6])}）小结`,
       `· 投入 ${(mins / 60).toFixed(1)} 小时，日均 ${(mins / 60 / 7).toFixed(1)} 小时`,
       `· 专注 ${focus.length} 轮，共 ${U.fmtDur(focus.reduce((s, f) => s + f.min, 0))}`,
-      `· 任务：完成 ${doneTasks.length} 个，还有 ${openTasks.length} 个在做${openTasks.length ? '（' + openTasks.slice(0, 3).map(t => t.title).join('、') + '）' : ''}`,
+      `· 任务：完成 ${doneTasks} 个，还有 ${openTasks.length} 个在做${openTasks.length ? '（' + openTasks.slice(0, 3).map(t => t.title).join('、') + '）' : ''}`,
       `· 习惯：${habitBits}`,
       `· 本月花销 ¥${money.out.toFixed(2)}${Number(DB.state.settings.moneyBudget) ? '，预算 ¥' + DB.state.settings.moneyBudget : ''}`,
       `· 下周重点：（在这里补一句你自己的想法）`

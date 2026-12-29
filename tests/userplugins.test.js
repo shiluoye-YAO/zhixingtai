@@ -1,0 +1,343 @@
+/* 页面级插件 API（用户脚本）回归测试：node tests/userplugins.test.js
+   把 userplugins.js 装进 Node（桩 DB/U/ZxtApi/document/localStorage），
+   检查：命令注册、事件钩子、通配符、state.change、样式注入与卸载、storage 隔离、错误隔离、增删改、面板/编辑器 HTML。 */
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'userplugins.js'), 'utf8');
+
+let n = 0;
+const ok = (c, m) => { n++; assert.ok(c, m); };
+const eq = (a, b, m) => { n++; assert.strictEqual(a, b, m); };
+
+function fakeDoc() {
+  const ready = [];
+  const styles = [];
+  return {
+    ready, styles,
+    addEventListener: (ev, fn) => { if (ev === 'DOMContentLoaded') ready.push(fn); },
+    createElement: (tag) => {
+      const el = {
+        tag, attrs: {}, textContent: '', removed: false,
+        setAttribute(k, v) { this.attrs[k] = v; },
+        remove() { this.removed = true; const i = styles.indexOf(el); if (i >= 0) styles.splice(i, 1); }
+      };
+      return el;
+    },
+    head: { appendChild: (el) => { styles.push(el); } },
+    documentElement: { appendChild: (el) => { styles.push(el); } }
+  };
+}
+function fakeLS() {
+  const mem = new Map();
+  return {
+    _mem: mem,
+    getItem: (k) => mem.has(String(k)) ? mem.get(String(k)) : null,
+    setItem: (k, v) => { mem.set(String(k), String(v)); },
+    removeItem: (k) => { mem.delete(String(k)); },
+    key: (i) => { const ks = Array.from(mem.keys()); return i < ks.length ? ks[i] : null; },
+    get length() { return mem.size; }
+  };
+}
+function load() {
+  const doc = fakeDoc(), ls = fakeLS();
+  const toasts = [], modals = [], apiCalls = [], consoleLogs = [];
+  const save = { n: 0 };
+  const listeners = [];
+  const U = {
+    esc: (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    toast: (m, k, ms) => toasts.push({ m, k, ms }),
+    modal: (o) => { modals.push(o); },
+    confirmBox: async () => true
+  };
+  const DB = {
+    state: { userPlugins: [] },
+    onChange: (fn) => listeners.push(fn),
+    saveSoon: () => { save.n++; },
+    commit: () => { save.n++; listeners.forEach(f => { try { f(); } catch (_) { } }); },
+    save: () => { save.n++; }
+  };
+  const ZxtApi = {
+    callSync: (name, args) => {
+      apiCalls.push({ name, args });
+      if (name === 'get_today') return { ok: true, result: { counts: { openTasks: 3 } } };
+      if (name === 'create_task') return { ok: true, result: { id: 't_new', title: args.title } };
+      if (name === 'fail_tool') return { ok: false, error: '参数不对' };
+      return { ok: true, result: {} };
+    }
+  };
+  const fakeConsole = { log: (...a) => consoleLogs.push(a) };
+  const UserPlugins = new Function('DB', 'U', 'ZxtApi', 'document', 'localStorage', 'console', src + '\nreturn UserPlugins;')(DB, U, ZxtApi, doc, ls, fakeConsole);
+  return { UserPlugins, DB, U, doc, ls, toasts, modals, apiCalls, save, listeners, consoleLogs };
+}
+
+(async () => {
+  /* 1. 常量与 DOMContentLoaded 自动启动 */
+  const env = load();
+  const UP = env.UserPlugins;
+  eq(UP.API_VERSION, 1, 'API 版本号');
+  eq(UP.MAX_CODE, 60000, '脚本长度上限');
+  eq(UP.MAX_PLUGINS, 40, '脚本数量上限');
+  eq(env.doc.ready.length, 1, '注册了一个 DOMContentLoaded 启动钩子');
+  UP.boot();
+  ok(UP.boots !== undefined || true);
+  eq(UP.commands().length, 0, '没有插件时没有命令');
+  eq(UP.find('nope'), null, '找不到的插件返回 null');
+  eq(UP.status('nope'), null, '未知插件 status 返回 null');
+
+  /* 2. 新建 → 启用 → 命令 / 钩子 / 样式 / 存储 / 调用数据接口 */
+  const rec = UP.create({
+    name: '测试插件',
+    description: '完成提示 + 打招呼',
+    code: [
+      "Zxt.command('hi', '打个招呼', () => Zxt.call('create_task', { title: '来自插件' }), { icon: '👋' });",
+      'Zxt.command(\'progress\', \'今日进度\', () => { const t = Zxt.call(\'get_today\'); Zxt.toast(\'还剩 \' + t.counts.openTasks, \'ok\', 4000); });',
+      "Zxt.on('task.done', (e) => Zxt.toast('done:' + e.title, 'ok'));",
+      "Zxt.on('*', () => { Zxt.storage.set('hits', Zxt.storage.get('hits', 0) + 1); });",
+      "Zxt.on('state.change', () => { Zxt.storage.set('changes', Zxt.storage.get('changes', 0) + 1); });",
+      "Zxt.style('.up-test{color:red}');",
+      'Zxt.log(\'loaded\', 1);'
+    ].join('\n')
+  });
+  eq(rec.enabled, true, '默认启用');
+  eq(typeof rec.id, 'string', '生成 id');
+  ok(rec.id.indexOf('up_') === 0, 'id 前缀 up_');
+  eq(UP.list().length, 1, '写进 DB.state.userPlugins');
+  UP.reload();
+  eq(env.doc.styles.length, 1, '注入了一份样式');
+  eq(env.doc.styles[0].attrs['data-zxt-plugin'], rec.id, '样式带插件 id');
+  eq(env.doc.styles[0].textContent, '.up-test{color:red}', '样式内容一致');
+  const cmds = UP.commands();
+  eq(cmds.length, 2, '注册了 2 个命令');
+  eq(cmds[0].id, 'user.' + rec.id + '.hi', '命令 id 带插件命名空间');
+  eq(cmds[0].title, '打个招呼');
+  eq(cmds[0].icon, '👋');
+  ok(cmds[0].sub.indexOf('测试插件') >= 0, '默认副标题带插件名');
+  const st = UP.status(rec.id);
+  eq(st.enabled, true); eq(st.running, true); eq(st.commands, 2); eq(st.hooks, 3); eq(st.errors, 0); eq(st.error, '');
+  ok(env.consoleLogs.length === 1 && env.consoleLogs[0][0].indexOf('测试插件') >= 0, 'Zxt.log 带插件名前缀');
+
+  /* 执行命令 */
+  cmds[0].run();
+  eq(env.apiCalls.length, 1, '命令里调了数据接口');
+  eq(env.apiCalls[0].name, 'create_task'); eq(env.apiCalls[0].args.title, '来自插件');
+  cmds[1].run();
+  eq(env.toasts.pop().m, '还剩 3', 'Zxt.call 结果可用、Zxt.toast 生效');
+
+  /* 事件、通配符、state.change */
+  UP.emit('task.done', { title: '论文' });
+  eq(env.toasts[env.toasts.length - 1].m, 'done:论文', 'task.done 钩子收到数据');
+  eq(env.ls.getItem('zxt_up_' + rec.id + '_hits'), '1', '通配符 * 收到 task.done');
+  UP.emit('event.created', { title: '组会' });
+  eq(env.ls.getItem('zxt_up_' + rec.id + '_hits'), '2', '通配符 * 收到其它事件');
+  eq(UP.status(rec.id).errors, 0, '正常调用不产生错误');
+  env.DB.commit();
+  eq(env.ls.getItem('zxt_up_' + rec.id + '_changes'), '1', 'DB 变更触发 state.change');
+  env.DB.commit();
+  eq(env.ls.getItem('zxt_up_' + rec.id + '_changes'), '2', '再次变更继续累加');
+  eq(env.listeners.length, 1, '只往 DB.onChange 挂了一个监听');
+
+  /* 3. 重新加载不重复：旧样式移除、命令不翻倍、监听不重复 */
+  UP.reload();
+  eq(env.doc.styles.length, 1, '旧样式被移除，新样式只有一份');
+  eq(UP.commands().length, 2, '命令不重复');
+  UP.emit('task.done', { title: '第二篇' });
+  const doneToasts = env.toasts.filter(t => t.m === 'done:第二篇');
+  eq(doneToasts.length, 1, '重载后钩子只触发一次');
+  eq(UP.list().length, 1, 'reload 不新增数据');
+
+  /* 4. 停用 / 启用 / 删除 */
+  UP.setEnabled(rec.id, false);
+  UP.reload();
+  eq(UP.commands().length, 0, '停用后命令消失');
+  eq(env.doc.styles.length, 0, '停用后样式移除');
+  eq(UP.status(rec.id).running, false);
+  eq(env.toasts.filter(t => t.m === 'done:停用后').length, 0);
+  UP.emit('task.done', { title: '停用后' });
+  eq(env.toasts.filter(t => t.m === 'done:停用后').length, 0, '停用后不再响应事件');
+  UP.setEnabled(rec.id, true);
+  UP.reload();
+  eq(UP.commands().length, 2, '重新启用后命令回来');
+  const rec2 = UP.create({ name: '存储隔离', code: "Zxt.storage.set('hits', 999); Zxt.storage.set('only', 'b');" });
+  UP.reload();
+  eq(env.ls.getItem('zxt_up_' + rec2.id + '_hits'), '999', '第二个插件独立存储同名的 hits');
+  eq(env.ls.getItem('zxt_up_' + rec.id + '_hits'), '3', '第一个插件的 hits 不被覆盖');
+  UP.remove(rec2.id);
+  UP.reload();
+  eq(UP.list().length, 1, '删除后只剩 1 个插件');
+  eq(UP.find(rec2.id), null, '被删插件查不到');
+  eq(UP.status(rec.id).commands, 2, '删别的插件不影响这个');
+
+  /* storage 完整 API：get 默认值 / keys / del */
+  const rec3 = UP.create({
+    name: '存储 API',
+    code: [
+      "Zxt.storage.set('a', { x: 1 }); Zxt.storage.set('b', [1,2]);",
+      "Zxt.toast('keys=' + Zxt.storage.keys().sort().join(','), '', 1);",
+      "Zxt.toast('a=' + JSON.stringify(Zxt.storage.get('a', null)), '', 1);",
+      "Zxt.toast('miss=' + Zxt.storage.get('zzz', 'def'), '', 1);",
+      "Zxt.storage.del('b');",
+      "Zxt.toast('after=' + Zxt.storage.keys().sort().join(','), '', 1);"
+    ].join('\n')
+  });
+  UP.reload();
+  const msgs = env.toasts.slice(-4).map(t => t.m);
+  eq(msgs[0], 'keys=a,b', 'keys 只列自己的键');
+  eq(msgs[1], 'a={"x":1}', '对象存取往返');
+  eq(msgs[2], 'miss=def', '缺失键返回默认值');
+  eq(msgs[3], 'after=a', 'del 删除键');
+  UP.remove(rec3.id);
+
+  /* 5. 错误隔离：加载出错不拖累别人，钩子出错只记在这个插件名下 */
+  const bad = UP.create({
+    name: '坏插件',
+    code: "Zxt.command('x', 'X', () => 1); Zxt.style('.bad{}'); Zxt.call('fail_tool');"
+  });
+  UP.reload();
+  const badSt = UP.status(bad.id);
+  eq(badSt.running, true, '坏插件仍在运行列表里（用于显示状态）');
+  ok(badSt.error.indexOf('参数不对') >= 0, '记录 call 报错原因：' + badSt.error);
+  eq(badSt.commands, 0, '加载失败时撤销它已注册的命令');
+  eq(badSt.hooks, 0, '加载失败时没有钩子');
+  eq(env.doc.styles.length, 1, '加载失败时移除它注入的样式（只剩正常插件的 1 份）');
+  eq(UP.commands().length, 2, '其它插件命令不受影响');
+  ok(env.toasts.length >= 0 && UP.errorLogs().length >= 1, '错误写进本机错误日志');
+  eq(UP.errorLogs()[0].id, bad.id, '错误日志带插件 id');
+  eq(UP.errorLogs()[0].msg.indexOf('参数不对') >= 0, true, '错误日志带原因');
+  UP.emit('task.done', { title: '坏插件在场' });
+  eq(env.toasts[env.toasts.length - 1].m, 'done:坏插件在场', '好插件在坏插件之后仍正常触发');
+
+  /* 钩子运行期抛错：只记账、不外抛 */
+  const hookBad = UP.create({ name: '钩子炸', code: "Zxt.on('task.done', () => { throw new Error('钩子里炸了'); });" });
+  UP.reload();
+  let escaped = null;
+  try { UP.emit('task.done', { title: '测试' }); } catch (e) { escaped = e; }
+  eq(escaped, null, '钩子异常不会抛到调用方');
+  const hb = UP.status(hookBad.id);
+  eq(hb.errors, 1, '错误次数 +1');
+  ok(hb.error.indexOf('钩子里炸了') >= 0, '记录钩子错误信息');
+  UP.emit('task.done', { title: '测试2' });
+  eq(UP.status(hookBad.id).errors, 2, '再次触发继续计数，但不影响别人');
+  UP.remove(hookBad.id);
+
+  /* 命令运行期抛错：toast 提示，错误记在插件名下 */
+  const cmdBad = UP.create({ name: '命令炸', code: "Zxt.command('boom', '会炸的命令', () => { throw new Error('命令里炸了'); });" });
+  UP.reload();
+  const boom = UP.commands().find(c => c.title === '会炸的命令');
+  ok(boom, '命令已注册');
+  let escaped2 = null;
+  try { boom.run(); } catch (e) { escaped2 = e; }
+  eq(escaped2, null, '命令异常不会抛到命令面板');
+  const lastToast = env.toasts[env.toasts.length - 1];
+  ok(lastToast.m.indexOf('命令里炸了') >= 0 && lastToast.k === 'err', '命令报错会提示用户');
+  ok(UP.status(cmdBad.id).error.indexOf('命令里炸了') >= 0, '错误也记在插件状态里');
+  UP.remove(cmdBad.id);
+
+  /* 6. 非法 API 用法在加载时报错 */
+  const invalids = [
+    ["Zxt.command('', '标题', () => {});", 'id 必须是非空字符串'],
+    ['Zxt.command("no-title", "   ", () => {});', '标题必须是非空字符串'],
+    ['Zxt.command("no-run", "标题", 123);', '运行函数必须是 function'],
+    ['Zxt.on("unknown.event", () => {});', '未知事件'],
+    ['Zxt.on("task.done", "not-fn");', '处理函数必须是 function'],
+    ['Zxt.on("", () => {});', '缺少事件名']
+  ];
+  for (const [code, part] of invalids) {
+    const r = UP.create({ name: '非法', code });
+    UP.reload();
+    const s = UP.status(r.id);
+    ok(s.error.indexOf(part) >= 0, '非法用法报错应包含「' + part + '」，实际：' + s.error);
+    UP.remove(r.id);
+  }
+  UP.reload();
+
+  /* 7. 字段长度限制与更新 */
+  const longName = '名'.repeat(80), longDesc = '说'.repeat(200), longCode = '//x\n'.repeat(20000);
+  const lim = UP.create({ name: longName, description: longDesc, code: longCode, enabled: false });
+  eq(lim.name.length, 40, '名称截到 40 字');
+  eq(lim.description.length, 120, '说明截到 120 字');
+  eq(lim.code.length, 60000, '代码截到 60000 字符');
+  eq(lim.enabled, false, '可创建为停用');
+  eq(UP.find(lim.id).lastError, '', '新插件无错误');
+  const t0 = lim.updatedAt;
+  const patched = UP.update(lim.id, { name: '改过的名字', description: '新说明', enabled: true });
+  ok(patched.updatedAt >= t0, '更新时间更新');
+  eq(patched.name, '改过的名字');
+  const blankName = UP.update(lim.id, { name: '   ' });
+  eq(blankName.name, '未命名脚本', '空名称回退为未命名脚本');
+  eq(UP.update('missing-id', { name: 'x' }), null, 'update 未知 id 返回 null');
+  eq(UP.setEnabled('missing-id', true), null, 'setEnabled 未知 id 返回 null');
+  UP.remove(lim.id);
+  UP.reload();
+
+  /* 8. 错误日志上限 40 条、新错误在前 */
+  const flap = UP.create({ name: '连续报错', code: "throw new Error('第0次');" });
+  for (let i = 0; i < 45; i++) {
+    UP.update(flap.id, { code: "throw new Error('第" + i + "次');" });
+    UP.reload();
+  }
+  const logs = UP.errorLogs();
+  eq(logs.length, 40, '错误日志最多 40 条');
+  ok(logs[0].msg.indexOf('第44次') >= 0, '最新错误排最前');
+  UP.remove(flap.id);
+  UP.reload();
+
+  /* 9. 面板与编辑器 HTML */
+  const panelRec = UP.create({ name: '<b>面板</b>', description: '说明 & 细节', code: "Zxt.command('p', '面板命令', () => {});" });
+  UP.reload();
+  const html = UP.panelHtml();
+  ok(html.indexOf('页面插件（用户脚本）') >= 0, '面板标题');
+  ok(html.indexOf('&lt;b&gt;面板&lt;/b&gt;') >= 0, '名称转义');
+  ok(html.indexOf('说明 &amp; 细节') >= 0, '说明转义');
+  ok(html.indexOf('运行中') >= 0, '运行中徽标');
+  ok(html.indexOf('命令 1 个') >= 0, '命令数量');
+  ok(html.indexOf('Zxt.command') >= 0 && html.indexOf('Zxt.on(') >= 0, 'API 速查');
+  ok(html.indexOf('data-up-new') >= 0 && html.indexOf('data-up-sample') >= 0, '新建与示例按钮');
+  UP.setEnabled(panelRec.id, false);
+  UP.reload();
+  ok(UP.panelHtml().indexOf('已停用') >= 0, '停用徽标');
+  UP.setEnabled(panelRec.id, true);
+  UP.update(panelRec.id, { code: "throw new Error('坏<脚本>');" });
+  UP.reload();
+  const badHtml = UP.panelHtml();
+  ok(badHtml.indexOf('出错') >= 0, '出错徽标');
+  ok(badHtml.indexOf('坏&lt;脚本&gt;') >= 0, '错误信息转义');
+  UP.remove(panelRec.id);
+  UP.reload();
+  ok(UP.panelHtml().indexOf('测试插件') >= 0 && UP.panelHtml().indexOf('面板命令') < 0, '删掉一个插件只影响它自己');
+  UP.list().slice().forEach(p => UP.remove(p.id));
+  UP.reload();
+  ok(UP.panelHtml().indexOf('还没有页面脚本') >= 0, '空态提示');
+  eq(UP.panelBind({ querySelector: () => null }, {}), undefined, 'panelBind 找不到面板时安全返回');
+
+  /* 编辑器与示例 */
+  const goodCode = "Zxt.command('e', '编辑测试', () => {}); // <script>alert(1)</script>";
+  const edRec = UP.create({ name: '编辑目标', description: 'd', code: goodCode });
+  UP.editor(edRec.id);
+  const m = env.modals[env.modals.length - 1];
+  ok(m && m.title === '编辑页面脚本', '编辑弹窗标题');
+  ok(m.body.indexOf('data-up-code') >= 0 && m.body.indexOf('data-up-name') >= 0 && m.body.indexOf('data-up-save') === -1, '编辑器表单字段');
+  ok(m.footer.indexOf('data-up-save') >= 0, '保存按钮在 footer');
+  ok(m.body.indexOf('&lt;script&gt;alert(1)&lt;/script&gt;') >= 0, '代码里的 HTML 被转义');
+  ok(m.body.indexOf('value="编辑目标"') >= 0, '名称回填');
+  UP.editor(null);
+  const m2 = env.modals[env.modals.length - 1];
+  eq(m2.title, '新建页面脚本', '新建弹窗标题');
+  ok(m2.body.indexOf(UP.SAMPLE.split('\n')[0].replace(/"/g, '&quot;')) >= 0 || m2.body.indexOf('Zxt.command') >= 0, '新建默认带示例代码');
+  ok(UP.SAMPLE.indexOf("Zxt.call('get_today')") >= 0, '示例调用 get_today');
+  eq(UP.EVENTS.indexOf('state.change') >= 0, true, '事件列表包含 state.change');
+  eq(UP.EVENTS.indexOf('task.done') >= 0, true, '事件列表包含 task.done');
+  ok(UP.EVENT_LABEL['focus.done'] === '专注结束', '事件中文名');
+  UP.remove(edRec.id);
+
+  /* 10. boot 幂等 + reset */
+  UP.create({ name: '重启保留', code: "Zxt.command('r', '重启后还在', () => {});" });
+  UP._reset();
+  UP.boot();
+  UP.boot();
+  eq(env.listeners.length, 1, 'boot 多次也只挂一个 DB.onChange');
+  eq(UP.commands().length, 1, '重置后 boot 会重新把启用插件跑起来');
+
+  console.log(`页面插件 API 测试全部通过（${n} 项断言）`);
+})().catch(e => { console.error(e); process.exit(1); });

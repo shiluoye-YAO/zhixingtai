@@ -46,11 +46,50 @@ if (-not (Test-Path -LiteralPath $csc)) { throw '找不到 csc.exe' }
 Write-Host "[1/4] 编译器：$csc"
 
 # ---------- 2. 引用 ----------
+# v5.90：WebView2 DLL 不只认安装目录，找不到就从 nuget 下 Microsoft.Web.WebView2 解到本机缓存，
+# 这样没装过知行台的干净机器（CI、新电脑）也能直接编译外壳。
 $wv2core = Join-Path $inst 'Microsoft.Web.WebView2.Core.dll'
 $wv2wf = Join-Path $inst 'Microsoft.Web.WebView2.WinForms.dll'
-if (-not (Test-Path -LiteralPath $wv2core)) { throw "找不到 WebView2 DLL，需要先装好知行台：$inst" }
+if (-not (Test-Path -LiteralPath $wv2core) -or -not (Test-Path -LiteralPath $wv2wf)) {
+  $wvCache = Join-Path $env:LOCALAPPDATA 'Zhixingtai\tools\webview2'
+  $wv2core = Join-Path $wvCache 'Microsoft.Web.WebView2.Core.dll'
+  $wv2wf = Join-Path $wvCache 'Microsoft.Web.WebView2.WinForms.dll'
+  if (-not (Test-Path -LiteralPath $wv2core) -or -not (Test-Path -LiteralPath $wv2wf)) {
+    Write-Host '[1/4] 本机没有 WebView2 DLL，从 nuget 下载 Microsoft.Web.WebView2 …'
+    $wvPkg = (Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/index.json' -UseBasicParsing).Content | ConvertFrom-Json
+    $wvVer = $wvPkg.versions[$wvPkg.versions.Count - 1]
+    $wvZip = Join-Path $env:TEMP 'zxt-webview2.zip'
+    Invoke-WebRequest ("https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/{0}/microsoft.web.webview2.{0}.nupkg" -f $wvVer) -OutFile $wvZip -UseBasicParsing
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $wvTmp = Join-Path $env:TEMP ('zxt-wv2-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    [IO.Compression.ZipFile]::ExtractToDirectory($wvZip, $wvTmp)
+    New-Item -ItemType Directory -Force -Path $wvCache | Out-Null
+    $wvLib = Join-Path $wvTmp 'lib\net462'
+    if (-not (Test-Path -LiteralPath (Join-Path $wvLib 'Microsoft.Web.WebView2.Core.dll'))) {
+      $hit = Get-ChildItem $wvTmp -Recurse -Filter 'Microsoft.Web.WebView2.Core.dll' | Where-Object { $_.FullName -match 'net4' } | Select-Object -First 1
+      if ($hit) { $wvLib = $hit.DirectoryName }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $wvLib 'Microsoft.Web.WebView2.Core.dll'))) { throw 'WebView2 包里找不到 Microsoft.Web.WebView2.Core.dll' }
+    Copy-Item -LiteralPath (Join-Path $wvLib 'Microsoft.Web.WebView2.Core.dll') -Destination $wvCache -Force
+    Copy-Item -LiteralPath (Join-Path $wvLib 'Microsoft.Web.WebView2.WinForms.dll') -Destination $wvCache -Force
+    $wvLoader = Get-ChildItem $wvTmp -Recurse -Filter 'WebView2Loader.dll' | Where-Object { $_.FullName -match 'win-x64' } | Select-Object -First 1
+    if ($wvLoader) { Copy-Item -LiteralPath $wvLoader.FullName -Destination $wvCache -Force }
+    Remove-Item -LiteralPath $wvTmp -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "[1/4] 已缓存 WebView2 $wvVer 到 $wvCache"
+  }
+}
 $speech = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\System.Speech') -Recurse -Filter 'System.Speech.dll' -ErrorAction SilentlyContinue |
   Select-Object -First 1 -ExpandProperty FullName
+if (-not $speech) {
+  # CI（windows-latest）或只装了 Build Tools 的机器：GAC 里可能没有，改找 Reference Assemblies / Framework 目录
+  $speechCands = @(
+    (Get-ChildItem 'C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework' -Directory -ErrorAction SilentlyContinue |
+      Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'System.Speech.dll' }),
+    (Join-Path $fw 'System.Speech.dll'),
+    (Join-Path $fw 'WPF\System.Speech.dll')
+  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+  if ($speechCands) { $speech = @($speechCands)[0] }
+}
 if (-not $speech) { throw '找不到 System.Speech.dll' }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -64,11 +103,11 @@ $cscArgs = @(
   "/win32icon:$(Join-Path $root 'app.ico')",
   "/win32manifest:$(Join-Path $here 'app.manifest')",
   "/r:$fw\System.dll", "/r:$fw\System.Core.dll", "/r:$fw\System.Drawing.dll", "/r:$fw\System.Windows.Forms.dll",
-  "/r:$fw\System.Security.dll", "/r:$fw\System.Web.Extensions.dll", "/r:$speech",
+  "/r:$fw\System.Security.dll", "/r:$fw\System.Web.Extensions.dll", "/r:$fw\System.IO.Compression.dll", "/r:$fw\System.IO.Compression.FileSystem.dll", "/r:$speech",
   "/r:$wv2core", "/r:$wv2wf",
   (Join-Path $here 'Program.cs'), (Join-Path $here 'MainForm.cs'), (Join-Path $here 'LocalServer.cs'),
   (Join-Path $here 'PhoneServer.cs'), (Join-Path $here 'ShotOverlay.cs'), (Join-Path $here 'ProxyBridge.cs'),
-  (Join-Path $here 'AssemblyInfo.cs')
+  (Join-Path $here 'Updater.cs'), (Join-Path $here 'AssemblyInfo.cs')
 )
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败（exit $LASTEXITCODE）" }

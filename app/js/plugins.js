@@ -262,7 +262,7 @@ const Plugins = (() => {
       title: '插件中心',
       wide: true,
       body: `<div class="plg-wrap">
-        <p class="small muted" style="line-height:1.8;margin:0 0 10px">把知行台里的动作推到常用机器人或任意 Webhook：完成任务、新建日程、习惯打卡、专注结束都能触发。插件只做本机出站通知，不执行第三方脚本，也不会把数据上传到知行台服务器。</p>
+        <p class="small muted" style="line-height:1.8;margin:0 0 10px">上半区是 Webhook 插件：把知行台里的动作推到常用机器人或任意 Webhook；下半区是页面插件（用户脚本）：写几行本地 JS 给知行台加命令、钩子、样式、调数据接口。两者都只在本机运行，不会把数据上传到知行台服务器。</p>
         <div class="plg-add">
           <select id="plgPreset">${PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}</select>
           <button class="btn btn-primary" data-plg-add>＋ 添加插件</button>
@@ -273,6 +273,7 @@ const Plugins = (() => {
           <div class="plg-log-head"><b>最近触发</b><span class="small muted">只保留最近 60 条，失败原因也会记下</span></div>
           ${logRows.length ? logRows.map(r => `<div class="plg-log-row ${r.ok ? 'ok' : 'bad'}"><i></i><span>${U.esc(r.name)} · ${U.esc(eventName(r.event))}</span><em>${U.esc(r.msg || '')}</em><time>${new Date(r.at).toLocaleString('zh-CN', { hour12: false })}</time></div>`).join('') : '<div class="small muted" style="padding:8px 0">还没有触发记录。</div>'}
         </div>
+        ${typeof UserPlugins !== 'undefined' ? UserPlugins.panelHtml() : ''}
       </div>`,
       footer: `<span class="small muted">Webhook 地址里通常带密钥，别发给别人</span><button class="btn" data-modal-close>关掉</button>`,
       onMount: (mask, close) => {
@@ -313,6 +314,9 @@ const Plugins = (() => {
           if (inp.checked) set.add(ev); else set.delete(ev);
           h.events = [...set]; save();
         });
+        if (typeof UserPlugins !== 'undefined' && UserPlugins.panelBind) {
+          UserPlugins.panelBind(mask, { close: close, reopen: () => setTimeout(open, 60) });
+        }
       }
     });
   };

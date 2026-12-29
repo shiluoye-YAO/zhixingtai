@@ -23,13 +23,13 @@ jobs:
         run: pwsh -NoProfile -File tools/test-all.ps1 -SkipShell
 
   unit-windows:
-    name: 单元测试 + zxt 命令行（Windows / Node 20）
+    name: 全套测试：Node + 外壳编译 + RestLab（Windows / Node 20）
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: 跑全部 Node 单元测试（含 Windows 专属的 zxt 命令行 82 项）
+      - name: 跑全套测试（Node 单元测试含 zxt 命令行 + 编译 C# 外壳 + RestLab 本地服务集成）
         shell: pwsh
-        run: ./tools/test-all.ps1 -SkipShell
+        run: ./tools/test-all.ps1

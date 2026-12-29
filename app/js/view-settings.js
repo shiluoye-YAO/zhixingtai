@@ -293,10 +293,11 @@ const ViewSettings = {
           <div class="data-group-h">备份与迁移</div>
           <div class="set-btns">
             <button class="btn btn-primary" data-act="data.export">导出备份</button>
+            <button class="btn" data-act="data.export.full" title="状态 + 附件原始文件打成一个 .zxpack，换电脑也不丢附件">完整备份（含附件）</button>
             <button class="btn" data-act="data.mobile" title="把桌面数据带到 Android / iPhone">迁移到手机</button>
             <button class="btn" data-act="data.export.enc" title="用密码加密成 .zxt，放网盘也不怕别人打开">加密导出</button>
-            <button class="btn" data-act="data.import">导入备份</button>
-            <button class="btn" data-act="data.merge" title="把另一份 JSON 或 .zxt 备份里的内容加进来，不覆盖现在的东西">合并导入</button>
+            <button class="btn" data-act="data.import" title="支持 .json / .zxt / .zxpack（完整备份包会连附件一起恢复）">导入备份</button>
+            <button class="btn" data-act="data.merge" title="把另一份 JSON / .zxt / .zxpack 备份里的内容加进来，不覆盖现在的东西">合并导入</button>
             <button class="btn" data-act="data.ics">导出日程到系统日历</button>
             <button class="btn" data-act="data.csv" title="导出日程、任务、事项为 CSV，Excel / WPS 可直接打开">导出表格（CSV）</button>
             <button class="btn" data-act="data.health" title="只出报告不改数据：逾期堆积、没设截止、估时偏差、重复录入、躺太久没动">清单体检</button>
@@ -361,6 +362,8 @@ const ViewSettings = {
           <button class="btn btn-danger btn-sm" data-act="data.clear">清空</button>
         </div>
       </div>
+
+      ${window.ZXT_DESKTOP && typeof UpdateUI !== 'undefined' ? UpdateUI.html() : ''}
 
       <div class="card card-pad about-card">
         <div class="card-head"><h3>关于</h3><span class="spacer"></span><span class="tag">${((document.querySelector('.ver') || {}).textContent || 'v1.23').replace(' · 桌面版', '')}</span></div>

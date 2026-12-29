@@ -341,10 +341,11 @@ const ViewModel = {
       <div class="card-head"><h3>数据与备份 <span class="hint">${window.ZXT_DESKTOP ? '桌面版本机数据目录，改动会自动镜像' : '全部数据存在本机浏览器 localStorage'}</span></h3></div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm" data-act="data.export">导出备份 (.json)</button>
+        <button class="btn btn-sm" data-act="data.export.full" title="状态 + 附件原始文件打成一个 .zxpack，换电脑也不丢附件">完整备份（含附件）</button>
         <button class="btn btn-sm" data-act="data.mobile" title="把桌面数据带到 Android / iPhone">迁移到手机</button>
         <button class="btn btn-sm" data-act="data.export.enc">加密导出 (.zxt)</button>
         <button class="btn btn-sm" data-act="data.import">导入备份</button>
-        <button class="btn btn-sm" data-act="data.merge" title="把另一份 JSON 或 .zxt 备份里的内容加进来，不覆盖现在的东西">合并导入</button>
+        <button class="btn btn-sm" data-act="data.merge" title="把另一份 JSON / .zxt / .zxpack 备份里的内容加进来，不覆盖现在的东西">合并导入</button>
         <button class="btn btn-sm" data-act="data.ics">导出日程 (.ics)</button>
         <button class="btn btn-sm" data-act="data.csv" title="日程、任务、事项导出为 CSV，Excel / WPS 可直接打开">导出表格 (.csv)</button>
         <button class="btn btn-sm" data-act="data.demo">恢复示例数据</button>
@@ -874,6 +875,22 @@ const ViewModel = {
       DB.save();
       U.toast('备份已导出（不含 API Key，换电脑后重新填一下即可）', 'ok');
     },
+    'data.export.full': async () => {
+      if (typeof FullPack === 'undefined') return U.toast('完整备份模块没加载，先重启一下软件', 'err');
+      let files = [];
+      if (typeof Attach !== 'undefined' && Attach.supported()) {
+        try { files = await Attach.all(); } catch (_) { files = []; }
+      }
+      U.toast('正在把附件打进备份包…', 'ok', 1500);
+      try {
+        const blob = await FullPack.build(DB.state, files);
+        U.download(`知行台完整备份-${U.todayISO()}.zxpack`, blob);
+        DB.state.settings.lastBackup = Date.now();
+        DB.save();
+        const human = (typeof Attach !== 'undefined' && Attach.human) ? Attach.human(blob.size) : Math.round(blob.size / 1024) + ' KB';
+        U.toast(`完整备份已导出：${files.length} 个附件，共 ${human}；换电脑用「导入备份」选这个文件`, 'ok', 4500);
+      } catch (e) { U.toast('完整备份失败：' + (e.message || e), 'err', 5000); }
+    },
     'data.export.enc': async () => {
       if (typeof CryptoBackup === 'undefined') return U.toast('加密模块没加载，先重启一下软件', 'err');
       const pw = await askBackupPassword({
@@ -942,7 +959,7 @@ const ViewModel = {
           <p style="margin:0 0 14px;line-height:1.9">
             挂在任务上 <b>${rep.onTasks}</b> 个 · 在回收站的任务上 <b>${rep.onTrash}</b> 个 · 没人认领 <b>${rep.orphans}</b> 个${rep.orphans ? `（占 ${Attach.human(rep.orphanBytes)}，可以清掉）` : ''}
           </p>
-          <p class="small muted" style="margin:0 0 14px;line-height:1.75">回收站里的任务还算「在用」——从回收站恢复时附件还能打开，所以清理时不会动它们；把回收站彻底清空之后再清理才腾得出空间。<br>附件走这台电脑的浏览器存储（IndexedDB），不上传、也不写进导出的备份 json。换电脑前请把原文件拷走，或者逐个点「下载」。</p>`,
+          <p class="small muted" style="margin:0 0 14px;line-height:1.75">回收站里的任务还算「在用」——从回收站恢复时附件还能打开，所以清理时不会动它们；把回收站彻底清空之后再清理才腾得出空间。<br>附件走这台电脑的浏览器存储（IndexedDB），不上传、也不写进普通导出的备份 json。换电脑时用「完整备份（含附件）」导出 .zxpack，附件会一起带走；也可以把原文件拷走或逐个点「下载」。</p>`,
         footer: `<button class="btn" data-modal-close>关掉</button><button class="btn btn-primary" id="attachClean">清理没挂任务的附件</button>`,
         onMount(el, close) {
           U.$('#attachClean', el).onclick = async () => {
@@ -1159,31 +1176,40 @@ const ViewModel = {
     },
     'data.import': () => {
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = '.json,.zxt,application/json,application/octet-stream';
+      inp.type = 'file'; inp.accept = '.json,.zxt,.zxpack,application/json,application/octet-stream';
       inp.onchange = async () => {
         const f = inp.files[0]; if (!f) return;
-        const text = await new Promise((resolve, reject) => {
+        const buf = await new Promise((resolve, reject) => {
           const rd = new FileReader();
-          rd.onload = () => resolve(String(rd.result || ''));
+          rd.onload = () => resolve(rd.result);
           rd.onerror = () => reject(new Error('文件读取失败'));
-          rd.readAsText(f);
+          rd.readAsArrayBuffer(f);
         }).catch(e => { U.toast(e.message, 'err'); return null; });
-        if (text == null) return;
+        if (!buf) return;
         try {
-          let o;
-          if (typeof CryptoBackup !== 'undefined' && CryptoBackup.isEncrypted(text)) {
-            const pw = await askBackupPassword({
-              title: '解密备份', hint: '输入导出这份 .zxt 时设置的密码。密码不对会打不开，没有找回入口。'
-            });
-            if (!pw) return;
-            o = await CryptoBackup.decrypt(text, pw);
+          let o, pack = null;
+          if (typeof FullPack !== 'undefined' && FullPack.isPack(buf)) {
+            pack = await FullPack.parse(buf);
+            o = pack.state;
           } else {
-            o = JSON.parse(text);
+            const text = new TextDecoder().decode(buf);
+            if (typeof CryptoBackup !== 'undefined' && CryptoBackup.isEncrypted(text)) {
+              const pw = await askBackupPassword({
+                title: '解密备份', hint: '输入导出这份 .zxt 时设置的密码。密码不对会打不开，没有找回入口。'
+              });
+              if (!pw) return;
+              o = await CryptoBackup.decrypt(text, pw);
+            } else {
+              o = JSON.parse(text);
+            }
           }
           if (!o || typeof o !== 'object') throw new Error('格式不对');
           if (o.__meta && o.__meta.app && o.__meta.app !== 'zhixingtai') throw new Error('这不是知行台的备份');
           const hasData = ['events', 'tasks', 'notes', 'habits', 'money', 'countdowns', 'constraints', 'providers', 'settings'].some(k => o[k] != null);
           if (!hasData) throw new Error('这份文件里没有知行台数据');
+          if (pack && pack.files.length) {
+            if (typeof Attach === 'undefined' || !Attach.supported()) throw new Error('这台机器的浏览器存储不可用，附件导入不了');
+          }
           delete o.__meta;
           if (o.settings) delete o.settings.voice;
           /* 新的备份不含 Key；导回本机时按 id / 接口地址把原来的 Key 接回去 */
@@ -1195,47 +1221,63 @@ const ViewModel = {
             delete p.__keysHidden;
           });
           try { if (typeof Snapshot !== 'undefined') Snapshot.saveNow('导入备份前', true); } catch (_) { }
+          let putFiles = 0;
+          if (pack && pack.files.length) {
+            for (const af of pack.files) { await Attach.putRecord(af); putFiles++; }
+          }
           DB.replace(o);
           App.applyLook();
           App.render();
           const n = ['events', 'tasks', 'notes'].reduce((s, k) => s + ((o[k] || []).length), 0);
-          U.toast('已导入备份（' + n + ' 条日程/任务/事项）', 'ok');
+          U.toast(pack ? `已导入完整备份（${n} 条日程/任务/事项，附件 ${putFiles} 个）` : `已导入备份（${n} 条日程/任务/事项）`, 'ok', 3500);
         } catch (e) { U.toast('导入失败：' + e.message, 'err'); }
       };
       inp.click();
     },
     'data.merge': () => {
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = '.json,.zxt,application/json,application/octet-stream';
+      inp.type = 'file'; inp.accept = '.json,.zxt,.zxpack,application/json,application/octet-stream';
       inp.onchange = async () => {
         const f = inp.files[0]; if (!f) return;
-        const text = await new Promise((resolve, reject) => {
+        const buf = await new Promise((resolve, reject) => {
           const rd = new FileReader();
-          rd.onload = () => resolve(String(rd.result || ''));
+          rd.onload = () => resolve(rd.result);
           rd.onerror = () => reject(new Error('文件读取失败'));
-          rd.readAsText(f);
+          rd.readAsArrayBuffer(f);
         }).catch(e => { U.toast(e.message, 'err'); return null; });
-        if (text == null) return;
+        if (!buf) return;
         try {
-          let o;
-          if (typeof CryptoBackup !== 'undefined' && CryptoBackup.isEncrypted(text)) {
-            const pw = await askBackupPassword({
-              title: '解密备份', hint: '输入导出这份 .zxt 时设置的密码。密码不对会打不开，没有找回入口。'
-            });
-            if (!pw) return;
-            o = await CryptoBackup.decrypt(text, pw);
+          let o, pack = null;
+          if (typeof FullPack !== 'undefined' && FullPack.isPack(buf)) {
+            pack = await FullPack.parse(buf);
+            o = pack.state;
           } else {
-            o = JSON.parse(text);
+            const text = new TextDecoder().decode(buf);
+            if (typeof CryptoBackup !== 'undefined' && CryptoBackup.isEncrypted(text)) {
+              const pw = await askBackupPassword({
+                title: '解密备份', hint: '输入导出这份 .zxt 时设置的密码。密码不对会打不开，没有找回入口。'
+              });
+              if (!pw) return;
+              o = await CryptoBackup.decrypt(text, pw);
+            } else {
+              o = JSON.parse(text);
+            }
           }
           if (!o || typeof o !== 'object') throw new Error('格式不对');
           if (o.__meta && o.__meta.app && o.__meta.app !== 'zhixingtai') throw new Error('这不是知行台的备份');
           if (!DB.mergeState) throw new Error('这版还不支持合并，导出的备份仍然可以整份导入');
+          delete o.__meta;
           try { if (typeof Snapshot !== 'undefined') Snapshot.saveNow('合并导入前', true); } catch (_) { }
           const add = DB.mergeState(o);
-          if (!add) { U.toast('没有新内容，这份备份里的东西你都已经有了', 'ok'); return; }
+          let putFiles = 0;
+          if (pack && pack.files.length) {
+            if (typeof Attach === 'undefined' || !Attach.supported()) throw new Error('这台机器的浏览器存储不可用，附件合并不了');
+            for (const af of pack.files) { await Attach.putRecord(af); putFiles++; }
+          }
+          if (!add && !putFiles) { U.toast('没有新内容，这份备份里的东西你都已经有了', 'ok'); return; }
           try { if (typeof Engine !== 'undefined') Engine.replan({ quiet: true }); } catch (_) { }
           App.render();
-          U.toast('合并完成，新增 ' + add + ' 条，原来的都在', 'ok');
+          U.toast(`合并完成，新增 ${add} 条${putFiles ? '、附件 ' + putFiles + ' 个' : ''}，原来的都在`, 'ok', 3500);
         } catch (e) { U.toast('合并失败：' + e.message, 'err'); }
       };
       inp.click();

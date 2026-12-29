@@ -4,7 +4,6 @@ const Search = (() => {
 
   const collect = (q) => {
     const kw = String(q || '').trim().toLowerCase();
-    const hit = s => String(s || '').toLowerCase().indexOf(kw) >= 0;
     const out = [];
     const iso = U.todayISO();
 
@@ -44,40 +43,41 @@ const Search = (() => {
       sub: '带着今天的日程和任务回答，只给建议，不会自动改日程', go: { ai: q.trim() }
     });
 
-    DB.state.events.filter(e => !e.auto && (hit(e.title) || hit(e.place) || hit(e.note))).slice(0, 6).forEach(e => out.push({
+    /* v5.90：走 SearchIndex（按 DB.rev 缓存的检索文本），命中到条数上限就停 */
+    SearchIndex.query('events', kw, 6).forEach(e => out.push({
       group: '日程', icon: '日', title: e.title, sub: `${U.fmtShort(e.date)} ${e.start}–${e.end}${e.repeat ? ' · 每周' : ''}`,
       go: { view: 'calendar', date: e.date }
     }));
-    DB.state.tasks.filter(t => hit(t.title) || hit(t.course) || hit(t.desc) || (t.steps || []).some(s => hit(s.t)) || (t.links || []).some(hit)).slice(0, 6).forEach(t => out.push({
+    SearchIndex.query('tasks', kw, 6).forEach(t => out.push({
       group: '任务', icon: '任', title: t.title, sub: `${t.course} · ${U.fmtDur(t.est)}${t.due ? ' · ' + U.fmtShort(t.due) + ' 截止' : ''}${t.status === 'done' ? ' · 已完成' : ''}`,
       go: { view: 'study', id: t.id }
     }));
-    DB.state.notes.filter(n => hit(n.title) || hit(n.content) || hit((n.tags || []).join(' '))).slice(0, 6).forEach(n => out.push({
+    SearchIndex.query('notes', kw, 6).forEach(n => out.push({
       group: '事项', icon: '记', title: n.title, sub: (n.content || '').slice(0, 44), go: { view: 'notes', id: n.id }
     }));
-    DB.state.money.filter(m => hit(m.note) || hit(m.cat) || hit(m.amount)).slice(0, 5).forEach(m => out.push({
+    SearchIndex.query('money', kw, 5).forEach(m => out.push({
       group: '账目', icon: '¥', title: `${m.note || m.cat} ${m.type === 'in' ? '+' : '-'}¥${Number(m.amount).toFixed(2)}`,
       sub: `${U.fmtShort(m.date)} · ${m.cat}`, go: { view: 'money', month: String(m.date || '').slice(0, 7), id: m.id }
     }));
-    DB.state.habits.filter(h => hit(h.name)).slice(0, 4).forEach(h => out.push({
+    SearchIndex.query('habits', kw, 4).forEach(h => out.push({
       group: '习惯', icon: '✓', title: h.name, sub: `连续 ${DB.habitStreak(h.id)} 天 · 近 30 天 ${DB.habitRate(h.id, 30).hit} 次`, go: { view: 'habit', id: h.id }
     }));
-    (DB.state.ingestLog || []).filter(l => hit(l.files) || hit(l.summary)).slice(0, 3).forEach(l => out.push({
+    SearchIndex.query('ingestLog', kw, 3).forEach(l => out.push({
       group: '资料', icon: '📎', title: l.files, sub: (l.summary || '').slice(0, 46), go: { view: 'stats' }
     }));
-    (DB.state.notices || []).filter(n => hit(n.title) || hit(n.body)).slice(0, 3).forEach(n => out.push({
+    SearchIndex.query('notices', kw, 3).forEach(n => out.push({
       group: '提醒', icon: '🔔', title: n.title || '提醒', sub: (n.body || '').slice(0, 46), go: { act: 'data.notices' }
     }));
-    (DB.state.focusLog || []).filter(f => hit(f.title)).slice(0, 4).forEach(f => out.push({
+    SearchIndex.query('focusLog', kw, 4).forEach(f => out.push({
       group: '专注', icon: '⏳', title: f.title || '专注记录', sub: `${U.fmtShort(f.date)} · ${U.fmtDur(Number(f.min) || 0)}`, go: { view: 'stats' }
     }));
-    (DB.templateList ? DB.templateList('tasks') : []).filter(t => hit(t.name) || hit(t.title) || hit(t.course)).slice(0, 3).forEach(t => out.push({
+    SearchIndex.query('tplTasks', kw, 3).forEach(t => out.push({
       group: '模板', icon: '🧩', title: t.name || t.title || '未命名模板', sub: `任务模板 · ${t.course || '通用'} · 约 ${U.fmtDur(t.est || 60)}`, go: { act: 'data.tpl' }
     }));
-    (DB.templateList ? DB.templateList('events') : []).filter(t => hit(t.name) || hit(t.title) || hit(t.place)).slice(0, 2).forEach(t => out.push({
+    SearchIndex.query('tplEvents', kw, 2).forEach(t => out.push({
       group: '模板', icon: '🧩', title: t.name || t.title || '未命名模板', sub: `日程模板 · ${t.type || '安排'} · ${U.fmtDur(t.min || 60)}`, go: { act: 'data.tpl' }
     }));
-    DB.countdownList().filter(c => hit(c.title) || hit(c.note)).slice(0, 4).forEach(c => out.push({
+    SearchIndex.query('countdowns', kw, 4).forEach(c => out.push({
       group: '倒数日', icon: c.icon || '⏳', title: c.title, sub: `${c.nextDate} · ${Countdown.text(c)}${c.note ? ' · ' + c.note.slice(0, 20) : ''}`,
       go: { view: 'today' }
     }));

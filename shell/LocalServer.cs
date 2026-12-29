@@ -43,7 +43,7 @@ internal class LocalServer
 
 	private DateTime writeRateAt = DateTime.UtcNow;
 
-	private const string ApiVersion = "5.89";
+	private const string ApiVersion = "5.90";
 
 	/* v5.87：/api 与 /mcp 的请求体上限（4 MB）；超过直接 413，不去分配超大缓冲区 */
 	private const int MaxApiBody = 4194304;
@@ -1784,7 +1784,7 @@ internal class LocalServer
 						obj4 = text10;
 					}
 				}
-				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.89\"}}";
+				string resultJson4 = "{\"protocolVersion\":" + javaScriptSerializer.Serialize(obj4) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"zhixingtai\",\"version\":\"5.90\"}}";
 				McpOk(s, idJson, resultJson4);
 				break;
 			}

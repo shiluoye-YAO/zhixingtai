@@ -98,6 +98,7 @@ const DB = (() => {
     countdowns: [],
     pluginHooks: [],
     pluginLog: [],
+    userPlugins: [],
     automations: [],
     automationLog: [],
     autoMarks: {},
@@ -108,11 +109,14 @@ const DB = (() => {
   });
 
   let state = blank();
+  /* 数据版本号：每次保存 / 提交通知自增，搜索索引、统计缓存据此判断要不要重算 */
+  let rev = 0;
   const listeners = [];
   /* 插件中心：数据层只负责广播事件，网络发送和失败重试交给 Plugins，避免拖慢保存 */
   const emitPlugin = (name, data) => {
     try { if (typeof Automation !== 'undefined' && Automation.fire) Automation.fire(name, data || {}); } catch (_) { }
     try { if (typeof Plugins !== 'undefined' && Plugins.emit) Plugins.emit(name, data || {}); } catch (_) { }
+    try { if (typeof UserPlugins !== 'undefined' && UserPlugins.emit) UserPlugins.emit(name, data || {}); } catch (_) { }
   };
 
   /* API Key 不跟日程一起落盘：桌面版单独交给 Windows 账户级加密文件（keys.dat） */
@@ -206,6 +210,7 @@ const DB = (() => {
     } catch (_) { }
   };
   const save = () => {
+    rev++;
     try {
       const api = vaultApi();
       const bag = vaultBag();
@@ -328,7 +333,7 @@ const DB = (() => {
         /* v1.8：生活模块（记账 / 习惯 / 专注记录 / 投喂历史） */
         const arr = k => { if (!Array.isArray(state[k])) state[k] = []; };
         arr('money'); arr('habits'); arr('focusLog'); arr('ingestLog');
-        arr('pluginHooks'); arr('pluginLog');
+        arr('pluginHooks'); arr('pluginLog'); arr('userPlugins');
         /* v5.61：自动化工作流、CalDAV 删除墓碑、逾期去重标记 */
         arr('automations'); arr('automationLog'); arr('caldavDeleted');
         if (!state.autoMarks || typeof state.autoMarks !== 'object' || Array.isArray(state.autoMarks)) state.autoMarks = {};
@@ -507,7 +512,7 @@ const DB = (() => {
 
   /* ---------- 通用 ---------- */
   const get = () => state;
-  const commit = () => { saveSoon(); listeners.forEach(fn => fn()); };
+  const commit = () => { rev++; saveSoon(); listeners.forEach(fn => fn()); };
   const onChange = fn => listeners.push(fn);
 
   /* 快照 / 还原：给「撤销」用 */
@@ -1061,6 +1066,6 @@ const DB = (() => {
     addCountdown, updateCountdown, deleteCountdown, countdownNext, countdownList,
     savePlan, setProviders, addLog, stats, defaultSettings, defaultProfile, KEY,
     credentialsChanged,
-    trashList, restoreTrash, clearTrash, delTrash };
+    trashList, restoreTrash, clearTrash, delTrash, rev: () => rev };
 })();
 

@@ -20,15 +20,16 @@ ilspycmd.exe -p -o shell <安装目录>\知行台.exe
 | `ShotOverlay.cs` | 截屏框选浮层 |
 | `Program.cs` | 入口、单实例、启动参数 |
 | `ProxyBridge.cs` | 极小，转调 `LocalServer` |
-| `AssemblyInfo.cs` | 版本号 `5.89.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.89`） |
+| `Updater.cs` | 检查更新 / 一键升级：`UpdateInfo` + `Updater.Check()`（GitHub Releases `releases/latest`，`ZHIXINGTAI_UPDATE_API` 可覆盖地址）、`DownloadAndStage()`（https / 回环校验、最多 6 跳、zip 安全检查、剥顶层目录、必须含 `知行台.exe` 与 `app/index.html`）、`LaunchApply()`（写 `apply-update.ps1`，等旧进程退出 → 备份 → robocopy 覆盖 → 失败回滚 → 重启） |
+| `AssemblyInfo.cs` | 版本号 `5.90.0.0`（界面右下角 `ZXT_VERSION` 取的是 主.次 = `5.90`） |
 | `app.manifest` | 管理员权限、DPI 感知等 |
 | `build.ps1` | 编译脚本（见下） |
 
 ## 怎么编译
 
 需要：
-- 本机已装好知行台（`%LOCALAPPDATA%\Programs\Zhixingtai` 里有 `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`，脚本会去那里引用）；
-- .NET Framework 4.x 自带的程序集 + `System.Speech`（GAC）；
+- WebView2 DLL：优先用安装目录（`%LOCALAPPDATA%\Programs\Zhixingtai`）里的 `Microsoft.Web.WebView2.Core.dll` / `Microsoft.Web.WebView2.WinForms.dll`；v5.90 起找不到会自动从 NuGet flatcontainer 下最新 `Microsoft.Web.WebView2` nupkg 解到 `%LOCALAPPDATA%\Zhixingtai\tools\webview2`，所以没装过知行台的机器（CI / 新电脑）也能编；
+- .NET Framework 4.x 自带的程序集（含 `System.IO.Compression.dll` / `System.IO.Compression.FileSystem.dll`，给 `Updater.cs` 解压 zip 用）+ `System.Speech`（GAC 里没有时 v5.90 起改查 Reference Assemblies 与 Framework 目录）；
 - Roslyn 编译器：脚本依次找 `%LOCALAPPDATA%\Zhixingtai\tools\roslyn\csc.exe` → `%TEMP%\zxt-roslyn\x\tasks\net472\csc.exe` → 都没有就从 nuget 下载 `Microsoft.Net.Compilers.Toolset` 并解压到 `%LOCALAPPDATA%\Zhixingtai\tools\roslyn`（系统自带的 .NET 4.x `csc.exe` 只支持 C# 5，编不过文件级 namespace，所以必须 Roslyn）。
 
 ```powershell
@@ -40,6 +41,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File shell\build.ps1 -Deploy
 ```
 
 编译参数在 `build.ps1` 里：`/target:winexe /platform:x64 /optimize+ /langversion:latest /unsafe+`，图标用仓库根的 `app.ico`，清单用 `shell\app.manifest`。有本机代码签名证书（指纹 `61B179A6…`）时会自动签名，没有就跳过。
+
+## 改了什么（5.90）
+
+外壳这轮动了四处（`Updater.cs` 新增，`MainForm.cs`、`LocalServer.cs`、`build.ps1` 修改）：
+
+- **检查更新 / 一键升级**：`Updater.cs`（新）——`UpdateInfo` 数据类 + 静态 `Updater`：`CurrentVersionText()` 读程序集 Version 得 `5.90`；`Check()` 请求 `ApiBase()+"/releases/latest"`（`ApiBase()` 默认 `https://api.github.com/repos/shiluoye-YAO/zhixingtai`，环境变量 `ZHIXINGTAI_UPDATE_API` 可覆盖），解析 `tag_name` / `name` / `body` / `published_at` / `html_url` / `assets`，优先选名字含版本号的 `.zip`；404 无令牌给私有仓库提示、401/403 给令牌提示；`DownloadAndStage(info, progress)` 走 https 或本机回环地址（`ValidateUrl`）、手动跟 3xx 最多 6 跳并跨 host 去令牌、下载进度 0–78，`FileInfo.Length < 100` 报太小、`ZipFile.OpenRead` 失败报「安装包不是有效的 zip」，解压到 `%TEMP%\zxt-update\stage-<版本>`（进度 80–99，支持剥一层顶层目录，拒绝 `..` / `.` / 空段 / 含 `:` 的路径，跳过 `__MACOSX` 与 `.DS_Store`，必须含根 `知行台.exe` 与 `app/index.html` 否则报缺少）；`LaunchApply(stage, newVersion)` 写 UTF-8 BOM 的 `apply-update.ps1` 并用隐藏窗口 `powershell.exe` 启动（等旧进程最多 30 秒、备份到 `%TEMP%\zxt-update\backup-旧版本-时间戳`、`robocopy /E /IS /IT /R:2 /W:1` 覆盖、失败重试 20 次、失败 robocopy 回滚、finally 重启 exe、日志写数据目录 `update.log`）；令牌依次从 `ZHIXINGTAI_GITHUB_TOKEN`、`GITHUB_TOKEN`、`DataDir\github-token.txt`、凭据管理器读
+- **MainForm 消息通道**：加字段 `lastUpdateInfo` / `updateBusy`；switch 新增 `case "updatecheck"` 与 `case "updatedownload"`——Interlocked 防重入、后台线程执行，`PostToPage("update-status|…")`（`!` 前缀为错误）、`"update-result|" + Updater.ToJson(info)`、`"update-progress|pct|text"`、`"update-applying|ver"`；下载成功调 `LaunchApply` 后 `Thread.Sleep(450)` 再在 `BeginInvoke` 里 `reallyExit = true; Close()`
+- **build.ps1 兜底下载**：安装目录没有 WebView2 DLL 时从 NuGet flatcontainer 先取 `index.json` 最新版本再下 nupkg 解到 `%LOCALAPPDATA%\Zhixingtai\tools\webview2`（找不到 `lib\net462` 时按 `net4` 递归找 Core DLL，Loader 取 `win-x64`）；`System.Speech` 找不到时再查 `Reference Assemblies\Microsoft\Framework\.NETFramework` 与 `$fw` 目录；`csc` 加 `/r:System.IO.Compression.dll`、`/r:System.IO.Compression.FileSystem.dll` 并把 `Updater.cs` 编进去
+- **版本号**：`ApiVersion` 5.89 → 5.90，MCP `initialize` 的 `serverInfo.version` 5.89 → 5.90，`AssemblyInfo` 5.90.0.0；REST 仍 35 接口，MCP 仍 32 工具 / 7 资源 / 5 提示词
+
+验证：`tools/test-all.ps1` 全套 15 项全过——13 个 Node 测试 631 项断言（新增 `fullpack.test.js` 64 项、`search-index.test.js` 62 项、`userplugins.test.js` 119 项、`update-ui.test.js` 80 项）+ 外壳编译（`shell\bin\知行台.exe` 301 KB 已签名）+ `tests/restlab/RestLab.cs` 96 → 129 项（`TestUpdater()` 本机 `TcpListener` 桩 HTTP：版本比较 / `ParseVersionText` / `Check` 有新版本 / 同版本 / 404 / 无 zip 资产 / 非 https / 路径穿越 / 缺 exe / 坏 zip / 资产 404 / `DownloadAndStage` 平铺包与带一层目录的包 / 进度到 100 校验通过）；真机 REST 端到端 129 项全过（版本号断言 5.90）、真机自检 124 项全过；安装版已部署 5.90 并创建 GitHub Release `v5.90`（附 `zhixingtai-5.90-win-x64.zip` 安装包资产），真机设置页「检查更新」实测通过。
 
 ## 改了什么（5.89）
 

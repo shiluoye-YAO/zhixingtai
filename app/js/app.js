@@ -360,6 +360,9 @@ const App = (() => {
         if (window.ZxtDesk && window.ZxtDesk.openSetup) window.ZxtDesk.openSetup();
         else U.toast('这是桌面版才有的功能', 'warn');
       },
+      'update.check': () => { if (typeof UpdateUI !== 'undefined') UpdateUI.check(); },
+      'update.apply': () => { if (typeof UpdateUI !== 'undefined') UpdateUI.apply(); },
+      'update.notes': () => { if (typeof UpdateUI !== 'undefined') UpdateUI.notes(); },
       'desk.backups': () => {
         if (!window.ZxtDesk || !window.ZxtDesk.listBackups) { U.toast('这是桌面版才有的功能', 'warn'); return; }
         const m = U.modal({

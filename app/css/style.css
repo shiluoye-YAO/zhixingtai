@@ -3418,6 +3418,37 @@ body.mini-mode .hero-next .hn-k{display:inline-block;margin-right:3px}
 @media (max-width:900px){.plg-list{grid-template-columns:1fr}}
 @media (max-width:720px){.plg-log-row{grid-template-columns:8px minmax(0,1fr) auto}.plg-log-row em{display:none}}
 
+/* ============ 页面插件（用户脚本） ============ */
+.up-wrap{display:flex;flex-direction:column;gap:10px;margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+.up-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.up-title{display:flex;flex-direction:column;gap:3px;min-width:220px;flex:1}
+.up-title b{font-size:14px}
+.up-title span{line-height:1.7}
+.up-head-btns{display:flex;gap:8px;flex-wrap:wrap}
+.up-list{display:flex;flex-direction:column;gap:8px;max-height:34vh;overflow:auto;padding:1px 4px 1px 1px}
+.up-card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel);box-shadow:var(--shadow)}
+.up-card-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.up-card-top b{font-size:13px}
+.up-card-top .spacer{flex:1}
+.up-state{font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);color:var(--text-3);white-space:nowrap}
+.up-state.ok{color:var(--ok);border-color:rgba(31,138,76,.35);background:rgba(31,138,76,.08)}
+.up-state.bad{color:var(--danger);border-color:rgba(220,60,60,.35);background:rgba(220,60,60,.08)}
+.up-state.off{color:var(--text-3)}
+.up-desc{margin-top:5px;line-height:1.6}
+.up-meta{margin-top:4px}
+.up-err{margin-top:5px;color:var(--danger);word-break:break-word;line-height:1.55}
+.up-api{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;line-height:1.7;padding:9px 11px;border-radius:10px;background:var(--panel-2)}
+.up-api b{width:100%;color:var(--text-2);font-weight:600}
+.up-api code,.up-ed-tip code,.up-ed .field code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;padding:1px 6px;border-radius:6px;background:var(--panel);border:1px solid var(--line);color:var(--text-2);word-break:break-all}
+.up-ed{display:flex;flex-direction:column;gap:10px}
+.up-ed-row{display:grid;grid-template-columns:1fr 1.4fr;gap:10px}
+.up-ed .field{margin:0}
+.up-code{width:100%;min-height:260px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.6;tab-size:2;white-space:pre;overflow:auto}
+.up-ed-tip{display:flex;flex-direction:column;gap:6px;line-height:1.7}
+.up-ed-tip .plg-switch{font-size:12.5px}
+.up-ed-err{color:var(--danger);line-height:1.6;min-height:1em;word-break:break-word}
+@media (max-width:720px){.up-ed-row{grid-template-columns:1fr}.up-list{max-height:none}}
+
 /* ============ 模型接口市场 ============ */
 .mk-wrap{display:flex;flex-direction:column;gap:2px}
 .mk-groups{display:flex;flex-direction:column;gap:14px;max-height:52vh;overflow:auto;padding:1px 4px 1px 1px}
@@ -3657,3 +3688,18 @@ input:focus,textarea:focus,select:focus{border-color:color-mix(in srgb,var(--acc
 .t-file.pending em::after{content:" · 待保存";color:var(--muted,#7a7a7a)}
 #tFilesField.drop-on{outline:2px dashed var(--accent,#7c6bd6);outline-offset:6px;border-radius:10px;background:color-mix(in srgb,var(--accent,#7c6bd6) 8%,transparent)}
 #tFilesField.drop-on::after{content:"松手就把文件挂上来";display:block;margin-top:6px;font-size:12px;color:var(--accent,#7c6bd6)}
+
+/* v5.90 设置页检查更新 / 一键升级 */
+.upd-card .card-head{margin-bottom:10px}
+.upd-card .card-head h3{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.upd-box{display:flex;flex-direction:column;gap:9px}
+.upd-state{line-height:1.7}
+.upd-bar{height:8px;border-radius:99px;background:var(--panel-2);overflow:hidden}
+.upd-bar[hidden]{display:none}
+.upd-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#6c5ce7,#8e7dff);transition:width .25s ease}
+.upd-btns{display:flex;gap:8px;flex-wrap:wrap}
+.upd-btns .btn[hidden]{display:none}
+.upd-log{line-height:1.6;word-break:break-word}
+.upd-meta{line-height:1.7;margin-bottom:8px}
+.upd-notes{font-size:13px;line-height:1.85;white-space:normal;word-break:break-word;max-height:52vh;overflow:auto}
+.upd-url{margin-top:10px;word-break:break-all}

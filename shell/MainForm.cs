@@ -92,6 +92,16 @@ internal class MainForm : Form
 
 	private bool reallyExit;
 
+	/* v5.90：检查更新 / 一键升级 */
+	private UpdateInfo lastUpdateInfo;
+
+	private int updateBusy;
+
+	private static string UpdateLine(string s)
+	{
+		return (s ?? "").Replace("|", "/").Replace("\r", " ").Replace("\n", " ");
+	}
+
 	private bool trayHinted;
 
 	public bool StartHidden;
@@ -623,6 +633,78 @@ internal class MainForm : Form
 				{
 					PostToPage("mcprotated|!" + exRot.Message.Replace("|", "/"));
 				}
+			}
+			return;
+		case "updatecheck":
+			/* v5.90：后台查 GitHub Releases 最新版（不阻塞界面），结果走 update-result|json */
+			if (Interlocked.CompareExchange(ref updateBusy, 1, 0) != 0)
+			{
+				PostToPage("update-status|!" + ((lastUpdateInfo != null && lastUpdateInfo.hasUpdate) ? "更新正在处理中，稍等一下" : "正在检查，稍等一下"));
+				return;
+			}
+			PostToPage("update-status|checking");
+			new Thread((ThreadStart)delegate
+			{
+				try
+				{
+					UpdateInfo info = Updater.Check();
+					lastUpdateInfo = info;
+					PostToPage("update-result|" + Updater.ToJson(info));
+				}
+				catch (Exception exUpd)
+				{
+					PostToPage("update-status|!" + Updater.SafeMessage(exUpd));
+				}
+				finally
+				{
+					Interlocked.Exchange(ref updateBusy, 0);
+				}
+			})
+			{
+				IsBackground = true
+			}.Start();
+			return;
+		case "updatedownload":
+			/* v5.90：下载 + 校验 + 解压 + 启动升级脚本；成功后主程序退出，由脚本覆盖并重启 */
+			if (Interlocked.CompareExchange(ref updateBusy, 1, 0) != 0)
+			{
+				PostToPage("update-status|!更新正在处理中，稍等一下");
+				return;
+			}
+			{
+				UpdateInfo info2 = lastUpdateInfo;
+				if (info2 == null || !info2.ok || !info2.hasUpdate)
+				{
+					Interlocked.Exchange(ref updateBusy, 0);
+					PostToPage("update-status|!请先检查更新，确认有新版本再升级");
+					return;
+				}
+				new Thread((ThreadStart)delegate
+				{
+					try
+					{
+						string stage = Updater.DownloadAndStage(info2, delegate(int pct, string msg)
+						{
+							PostToPage("update-progress|" + pct + "|" + UpdateLine(msg));
+						});
+						Updater.LaunchApply(stage, info2.latest);
+						PostToPage("update-applying|" + info2.latest);
+						Thread.Sleep(450);
+						BeginInvoke((MethodInvoker)delegate
+						{
+							reallyExit = true;
+							Close();
+						});
+					}
+					catch (Exception exUpd2)
+					{
+						Interlocked.Exchange(ref updateBusy, 0);
+						PostToPage("update-status|!" + Updater.SafeMessage(exUpd2));
+					}
+				})
+				{
+					IsBackground = true
+				}.Start();
 			}
 			return;
 		}

@@ -1,10 +1,11 @@
 ﻿# 知行台 一键全测（v5.87 起）
 #
 # 跑三件事：
-#   1) Node 单元测试：tests\*.test.js 全部 9 个（紧急度、四象限、健康检测、回收站包装、流式调用、全权多轮、本地 API、zxt 命令行、任务页分段渲染）
-#   2) 编译外壳（仅 Windows）：shell\build.ps1 → shell\bin\知行台.exe
-#   3) RestLab 本地服务集成测试（仅 Windows）：反射起 LocalServer，真走 127.0.0.1 的 HTTP，
-#      验 35 个 REST 接口、MCP 32 工具 / 7 资源 / 5 提示词、只读模式、4 MB 请求体 413 上限、写接口限流 429、换令牌、OpenAPI、审计
+#   1) Node 单元测试：tests\*.test.js 全部 13 个（紧急度、四象限、健康检测、回收站包装、流式调用、全权多轮、本地 API、zxt 命令行、任务页分段渲染、完整备份包 .zxpack、搜索索引、页面插件 API、更新界面状态机）
+#   2) 编译外壳（仅 Windows）：shell\build.ps1 → shell\bin\知行台.exe（找不到 WebView2 DLL 会自动从 nuget 下载，干净机器/CI 也能编）
+#   3) RestLab 本地服务集成测试（仅 Windows）：反射起 LocalServer 真走 127.0.0.1 的 HTTP，
+#      验 35 个 REST 接口、MCP 32 工具 / 7 资源 / 5 提示词、只读模式、4 MB 请求体 413 上限、写接口限流 429、换令牌、OpenAPI、审计，
+#      以及 v5.90 检查更新/一键升级（本机 stub HTTP：拉 Release、下载解压、版本比较、路径穿越拦截、坏包/404 处理）
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-all.ps1
@@ -115,7 +116,7 @@ if ($SkipShell) {
       $labExe = Join-Path $labDir 'RestLab.exe'
       if (Test-Path -LiteralPath $labExe) { Remove-Item -LiteralPath $labExe -Force }
       $src = Join-Path $root 'tests\restlab\RestLab.cs'
-      $cscOut = & $csc '/nologo' '/codepage:65001' '/target:exe' ("/out:" + $labExe) ("/r:" + $exe) '/r:System.dll' '/r:System.Core.dll' '/r:System.Web.Extensions.dll' $src 2>&1 | Out-String
+      $cscOut = & $csc '/nologo' '/codepage:65001' '/target:exe' ("/out:" + $labExe) ("/r:" + $exe) '/r:System.dll' '/r:System.Core.dll' '/r:System.Web.Extensions.dll' '/r:System.IO.Compression.dll' '/r:System.IO.Compression.FileSystem.dll' $src 2>&1 | Out-String
       $cscCode = $LASTEXITCODE
       if ($cscCode -ne 0 -or -not (Test-Path -LiteralPath $labExe)) {
         Add-Result 'RestLab 编译' $false ($cscOut.Trim() -replace "`r?`n", ' | ')
@@ -132,7 +133,7 @@ if ($SkipShell) {
         $fails = @($runOut -split "`r?`n" | Where-Object { $_ -like 'FAIL *' } | Select-Object -First 5)
         $detail = "$passN 项通过 / $failN 项失败"
         if ($fails.Count -gt 0) { $detail += "；" + ($fails -join '；') }
-        Add-Result 'RestLab（35 REST + MCP 32 工具/7 资源/5 提示词 + 413 + OpenAPI + 审计）' ($runCode -eq 0 -and $failN -eq 0 -and $passN -gt 0) $detail
+        Add-Result 'RestLab（35 REST + MCP 32 工具/7 资源/5 提示词 + 413 + OpenAPI + 审计 + 检查更新/升级）' ($runCode -eq 0 -and $failN -eq 0 -and $passN -gt 0) $detail
       }
     }
   }
